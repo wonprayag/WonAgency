@@ -46,6 +46,11 @@ export class AuthController {
     return this.authService.getAllUsers();
   }
 
+  @Get('verify/:eid')
+  async verifyMember(@Param('eid') eid: string) {
+    return this.authService.verifyMemberByEid(eid);
+  }
+
   @Post('users')
   async createUser(
     @Body()
@@ -74,7 +79,7 @@ export class AuthController {
   @Put('profile/:id')
   async updateProfile(
     @Param('id') id: string,
-    @Body() body: { name?: string; bio?: string; department?: string },
+    @Body() body: { name?: string; bio?: string; department?: string; socialLinks?: { label: string; url: string }[] },
   ) {
     return this.authService.updateProfile(id, body);
   }

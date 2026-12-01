@@ -214,15 +214,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 : "text-[#647895] hover:text-[#101C34] hover:bg-[#F1F7FD]"
             }`}
           >
-            <div className="flex items-center space-x-2.5 min-w-0">
-              <div className="w-6 h-6 rounded-full bg-[#E5F2FF] border border-[#bae6fd] text-[#087FC4] font-bold text-[10px] flex items-center justify-center shrink-0">
+            <div className="flex items-center space-x-3 min-w-0">
+              <div className="w-8 h-8 rounded-full bg-[#E5F2FF] border border-[#BAE6FD] text-[#087FC4] font-bold text-[11px] flex items-center justify-center shrink-0">
                 {user.name.split(" ").map((n) => n[0]).join("")}
               </div>
               <div className="truncate">
                 <p className="text-xs font-semibold text-[#101C34] truncate leading-tight">{user.name}</p>
-                <span className="text-[9px] font-bold uppercase tracking-wider text-amber-800 bg-amber-50 px-1 py-0.2 rounded border border-amber-200">
-                  {user.role === "SUPER_ADMIN" ? "SUPER ADMIN" : user.role}
-                </span>
+                <p className="text-[10px] text-[#647895] truncate leading-tight mt-0.5">
+                  {user.email}
+                </p>
               </div>
             </div>
             <ChevronRight

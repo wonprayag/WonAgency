@@ -1,6 +1,6 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { Model } from 'mongoose';
+import { Model, Types } from 'mongoose';
 import { VoteEntity, FeedbackEntity } from '../database/schemas/index.js';
 
 @Injectable()
@@ -10,12 +10,39 @@ export class VotingService {
     @InjectModel(FeedbackEntity.name) private feedbackModel: Model<FeedbackEntity>,
   ) {}
 
-  // ==================== POLLS ====================
-  async getPolls() {
-    const list = await this.voteModel.find().sort({ createdAt: -1 }).exec();
-    return list.map((p) => ({
+  private sanitizeSlug(raw?: string): string | undefined {
+    if (!raw || !raw.trim()) return undefined;
+    const cleaned = raw
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, '-')
+      .replace(/^-+|-+$/g, '');
+    return cleaned || undefined;
+  }
+
+  private async findPollByIdOrSlug(idOrSlug: string) {
+    const clean = (idOrSlug || '').trim();
+    if (Types.ObjectId.isValid(clean)) {
+      const byId = await this.voteModel.findById(clean).exec();
+      if (byId) return byId;
+    }
+    return this.voteModel.findOne({ slug: clean.toLowerCase() }).exec();
+  }
+
+  private async findFormByIdOrSlug(idOrSlug: string) {
+    const clean = (idOrSlug || '').trim();
+    if (Types.ObjectId.isValid(clean)) {
+      const byId = await this.feedbackModel.findById(clean).exec();
+      if (byId) return byId;
+    }
+    return this.feedbackModel.findOne({ slug: clean.toLowerCase() }).exec();
+  }
+
+  private serializePoll(p: any) {
+    return {
       id: p._id.toString(),
       _id: p._id.toString(),
+      slug: p.slug || '',
       title: p.title,
       description: p.description,
       category: p.category || 'Governance',
@@ -24,41 +51,36 @@ export class VotingService {
       targetUserIds: p.targetUserIds || [],
       isAnonymousAllowed: p.isAnonymousAllowed ?? true,
       options: p.options || [],
-      questions: p.questions && p.questions.length > 0
-        ? p.questions
-        : (p.options && p.options.length > 0 ? [{ id: 'q-default', questionText: p.title, options: p.options }] : []),
-      userVotes: p.userVotes || [],
-      expiresAt: p.expiresAt,
-      createdBy: p.createdBy,
-    }));
-  }
-
-  async getPollById(id: string) {
-    const p = await this.voteModel.findById(id).exec();
-    if (!p) throw new NotFoundException('Poll not found');
-    return {
-      id: p._id.toString(),
-      _id: p._id.toString(),
-      title: p.title,
-      description: p.description,
-      category: p.category,
-      targetType: p.targetType,
-      targetTeams: p.targetTeams,
-      targetUserIds: p.targetUserIds,
-      isAnonymousAllowed: p.isAnonymousAllowed,
-      options: p.options || [],
-      questions: p.questions && p.questions.length > 0
-        ? p.questions
-        : (p.options && p.options.length > 0 ? [{ id: 'q-default', questionText: p.title, options: p.options }] : []),
+      questions:
+        p.questions && p.questions.length > 0
+          ? p.questions
+          : p.options && p.options.length > 0
+            ? [{ id: 'q-default', questionText: p.title, options: p.options }]
+            : [],
       userVotes: p.userVotes || [],
       expiresAt: p.expiresAt,
       createdBy: p.createdBy,
     };
   }
 
+  // ==================== POLLS ====================
+  async getPolls() {
+    const list = await this.voteModel.find().sort({ createdAt: -1 }).exec();
+    return list.map((p) => this.serializePoll(p));
+  }
+
+  async getPollById(id: string) {
+    const p = await this.findPollByIdOrSlug(id);
+    if (!p) throw new NotFoundException('Poll not found');
+    return this.serializePoll(p);
+  }
+
   async createPoll(data: any) {
     if (!data.title) {
       throw new BadRequestException('Poll title is required');
+    }
+    if (data.creatorRole === 'MEMBER' && (data.targetType === 'ALL' || data.targetType === 'TEAMS')) {
+      throw new ForbiddenException('Members cannot send polls to everyone or teams. Select specific individuals by email instead.');
     }
 
     let questions: any[] = [];
@@ -91,8 +113,17 @@ export class VotingService {
 
     const flatOptions = questions.flatMap((q) => q.options);
 
+    const slug = this.sanitizeSlug(data.slug);
+    if (slug) {
+      const existing = await this.voteModel.findOne({ slug }).exec();
+      if (existing) {
+        throw new BadRequestException('This custom link is already in use. Please choose another.');
+      }
+    }
+
     const created = await this.voteModel.create({
       title: data.title.trim(),
+      ...(slug ? { slug } : {}),
       description: data.description?.trim() || '',
       category: data.category || 'Governance',
       targetType: data.targetType || 'ALL',
@@ -109,6 +140,7 @@ export class VotingService {
     return {
       id: created._id.toString(),
       _id: created._id.toString(),
+      slug: created.slug || '',
       title: created.title,
       description: created.description,
       category: created.category,
@@ -125,7 +157,7 @@ export class VotingService {
   }
 
   async castVote(pollId: string, userId: string | undefined, optionId: string, isAnonymous = false, questionId?: string) {
-    const poll = await this.voteModel.findById(pollId);
+    const poll = await this.findPollByIdOrSlug(pollId);
     if (!poll) throw new NotFoundException('Poll not found');
 
     const voterId = isAnonymous ? `anon-${Date.now()}-${Math.random().toString(36).substring(2, 6)}` : userId;
@@ -141,7 +173,7 @@ export class VotingService {
       if (oldVoteIndex > -1) {
         const oldVote = poll.userVotes[oldVoteIndex];
         if (oldVote.optionId === optionId) {
-          return poll;
+          return this.serializePoll(poll);
         }
 
         if (poll.questions && poll.questions.length > 0) {
@@ -162,8 +194,11 @@ export class VotingService {
         });
 
         poll.userVotes[oldVoteIndex] = { userId, questionId: effectiveQuestionId, optionId, isAnonymous };
+        poll.markModified('questions');
+        poll.markModified('options');
+        poll.markModified('userVotes');
         await poll.save();
-        return poll;
+        return this.serializePoll(poll);
       }
     }
 
@@ -183,8 +218,11 @@ export class VotingService {
     });
 
     poll.userVotes.push({ userId: voterId, questionId: effectiveQuestionId, optionId, isAnonymous });
+    poll.markModified('questions');
+    poll.markModified('options');
+    poll.markModified('userVotes');
     await poll.save();
-    return poll;
+    return this.serializePoll(poll);
   }
 
   async deletePoll(id: string) {
@@ -198,6 +236,7 @@ export class VotingService {
     return list.map((f) => ({
       id: f._id.toString(),
       _id: f._id.toString(),
+      slug: f.slug || '',
       title: f.title,
       targetCategory: f.targetCategory || 'Operational Feedback',
       description: f.description,
@@ -212,11 +251,12 @@ export class VotingService {
   }
 
   async getFeedbackFormById(id: string) {
-    const f = await this.feedbackModel.findById(id).exec();
+    const f = await this.findFormByIdOrSlug(id);
     if (!f) throw new NotFoundException('Feedback form not found');
     return {
       id: f._id.toString(),
       _id: f._id.toString(),
+      slug: f.slug || '',
       title: f.title,
       targetCategory: f.targetCategory,
       description: f.description,
@@ -234,6 +274,9 @@ export class VotingService {
     if (!data.title || !data.questions || data.questions.length === 0) {
       throw new BadRequestException('Form title and at least one question are required');
     }
+    if (data.creatorRole === 'MEMBER' && (data.targetType === 'ALL' || data.targetType === 'TEAMS')) {
+      throw new ForbiddenException('Members cannot send forms to everyone or teams. Select specific individuals by email instead.');
+    }
 
     const questions = data.questions.map((q: any, idx: number) => ({
       id: q.id || `q-${Date.now()}-${idx}`,
@@ -243,8 +286,17 @@ export class VotingService {
       required: q.required ?? true,
     }));
 
+    const slug = this.sanitizeSlug(data.slug);
+    if (slug) {
+      const existing = await this.feedbackModel.findOne({ slug }).exec();
+      if (existing) {
+        throw new BadRequestException('This custom link is already in use. Please choose another.');
+      }
+    }
+
     const created = await this.feedbackModel.create({
       title: data.title.trim(),
+      ...(slug ? { slug } : {}),
       targetCategory: data.targetCategory?.trim() || 'Operational Feedback',
       description: data.description?.trim() || '',
       targetType: data.targetType || 'ALL',
@@ -259,6 +311,7 @@ export class VotingService {
     return {
       id: created._id.toString(),
       _id: created._id.toString(),
+      slug: created.slug || '',
       title: created.title,
       targetCategory: created.targetCategory,
       description: created.description,
@@ -273,7 +326,7 @@ export class VotingService {
   }
 
   async submitFeedback(formId: string, data: { userId?: string; userName?: string; isAnonymous?: boolean; answers: any }) {
-    const form = await this.feedbackModel.findById(formId);
+    const form = await this.findFormByIdOrSlug(formId);
     if (!form) throw new NotFoundException('Form not found');
 
     const isAnonymous = data.isAnonymous ?? false;
@@ -288,6 +341,7 @@ export class VotingService {
       submittedAt: new Date().toISOString(),
     });
 
+    form.markModified('responses');
     await form.save();
     return { success: true, message: 'Response recorded successfully in MongoDB.' };
   }

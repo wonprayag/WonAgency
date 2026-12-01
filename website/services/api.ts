@@ -12,6 +12,7 @@ export interface User {
   department: string;
   bio?: string;
   allowedModules?: string[];
+  socialLinks?: { label: string; url: string }[];
 }
 
 export interface EnrolledMember {
@@ -220,7 +221,7 @@ export const usersApi = {
 
   async updateProfile(
     userId: string,
-    data: { name?: string; bio?: string; department?: string }
+    data: { name?: string; bio?: string; department?: string; socialLinks?: { label: string; url: string }[] }
   ): Promise<User> {
     const res = await fetch(`${API_BASE_URL}/auth/profile/${encodeURIComponent(userId)}`, {
       method: "PUT",
@@ -585,6 +586,7 @@ export interface PollQuestion {
 export interface VotingPoll {
   id: string;
   _id?: string;
+  slug?: string;
   title: string;
   description: string;
   category: string;
@@ -619,6 +621,7 @@ export interface FeedbackResponse {
 export interface FeedbackForm {
   id: string;
   _id?: string;
+  slug?: string;
   title: string;
   targetCategory: string;
   description: string;

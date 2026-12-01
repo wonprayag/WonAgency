@@ -33,6 +33,9 @@ export class UserEntity extends Document {
     default: ['dashboard', 'attendance', 'projects', 'members', 'voting', 'ideation', 'funds'],
   })
   allowedModules: string[];
+
+  @Prop({ type: [Object], default: [] })
+  socialLinks: { label: string; url: string }[];
 }
 export const UserSchema = SchemaFactory.createForClass(UserEntity);
 
@@ -483,7 +486,10 @@ export class VoteEntity extends Document {
   @Prop({ required: true })
   title: string;
 
-  @Prop({ required: true })
+  @Prop({ required: false, unique: true, sparse: true })
+  slug?: string;
+
+  @Prop({ required: false, default: '' })
   description: string;
 
   @Prop({ required: true, default: 'Governance' })
@@ -528,10 +534,13 @@ export class FeedbackEntity extends Document {
   @Prop({ required: true })
   title: string;
 
+  @Prop({ required: false, unique: true, sparse: true })
+  slug?: string;
+
   @Prop({ required: true, default: 'Operational Feedback' })
   targetCategory: string;
 
-  @Prop({ required: true })
+  @Prop({ required: false, default: '' })
   description: string;
 
   @Prop({ required: true, default: 'ALL', enum: ['ALL', 'TEAMS', 'USERS', 'ANONYMOUS'] })

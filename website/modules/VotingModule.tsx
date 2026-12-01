@@ -72,14 +72,19 @@ export const VotingModule: React.FC<VotingModuleProps> = ({
   const [feedbackAnonymous, setFeedbackAnonymous] = useState<{ [formId: string]: boolean }>({});
   const [viewResponsesFormId, setViewResponsesFormId] = useState<string | null>(null);
 
+  const isMember = user.role === "MEMBER";
+  const [pollEmailInput, setPollEmailInput] = useState("");
+  const [formEmailInput, setFormEmailInput] = useState("");
+
   // Poll Builder Modal State
   const [showCreatePollModal, setShowCreatePollModal] = useState(false);
   const [isSubmittingPoll, setIsSubmittingPoll] = useState(false);
   const [newPoll, setNewPoll] = useState({
     title: "",
+    slug: "",
     description: "",
     category: "Governance",
-    targetType: "ALL" as "ALL" | "TEAMS" | "USERS" | "ANONYMOUS",
+    targetType: (user.role === "MEMBER" ? "USERS" : "ALL") as "ALL" | "TEAMS" | "USERS" | "ANONYMOUS",
     targetTeams: [] as string[],
     targetUserIds: [] as string[],
     isSecretBallot: true,
@@ -98,9 +103,10 @@ export const VotingModule: React.FC<VotingModuleProps> = ({
   const [isSubmittingForm, setIsSubmittingForm] = useState(false);
   const [newForm, setNewForm] = useState({
     title: "",
+    slug: "",
     targetCategory: "Operational Feedback",
     description: "",
-    targetType: "ALL" as "ALL" | "TEAMS" | "USERS" | "ANONYMOUS",
+    targetType: (user.role === "MEMBER" ? "USERS" : "ALL") as "ALL" | "TEAMS" | "USERS" | "ANONYMOUS",
     targetTeams: [] as string[],
     targetUserIds: [] as string[],
     isSecretBallot: true,
@@ -196,6 +202,7 @@ export const VotingModule: React.FC<VotingModuleProps> = ({
       const isAnonAllowed = newPoll.targetType === "ANONYMOUS" ? true : newPoll.isSecretBallot;
       const created = await votingApi.createPoll({
         title: newPoll.title.trim(),
+        slug: newPoll.slug.trim() || undefined,
         description: newPoll.description.trim(),
         category: newPoll.category,
         targetType: newPoll.targetType,
@@ -204,13 +211,15 @@ export const VotingModule: React.FC<VotingModuleProps> = ({
         isAnonymousAllowed: isAnonAllowed,
         questions: validQuestions,
         expiresAt: newPoll.expiresAt,
-        createdBy: user.name
+        createdBy: user.name,
+        creatorRole: user.role
       });
 
       setPolls((prev) => [created, ...prev]);
       setShowCreatePollModal(false);
       setNewPoll({
         title: "",
+        slug: "",
         description: "",
         category: "Governance",
         targetType: "ALL",
@@ -312,6 +321,7 @@ export const VotingModule: React.FC<VotingModuleProps> = ({
     try {
       const created = await votingApi.createFeedbackForm({
         title: newForm.title.trim(),
+        slug: newForm.slug.trim() || undefined,
         targetCategory: newForm.targetCategory.trim(),
         description: newForm.description.trim(),
         targetType: newForm.targetType,
@@ -319,13 +329,15 @@ export const VotingModule: React.FC<VotingModuleProps> = ({
         targetUserIds: newForm.targetUserIds,
         isAnonymousAllowed: newForm.targetType === "ANONYMOUS" ? true : newForm.isSecretBallot,
         questions: newForm.questions,
-        createdBy: user.name
+        createdBy: user.name,
+        creatorRole: user.role
       });
 
       setFeedbackList((prev) => [created, ...prev]);
       setShowCreateFormModal(false);
       setNewForm({
         title: "",
+        slug: "",
         targetCategory: "Operational Feedback",
         description: "",
         targetType: "ALL",
@@ -361,9 +373,9 @@ export const VotingModule: React.FC<VotingModuleProps> = ({
     }
   };
 
-  const copyShareLink = (id: string, title: string) => {
+  const copyShareLink = (idOrSlug: string, title: string, kind: "poll" | "form" = "form") => {
     const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
-    const url = `${origin}/form/${id}`;
+    const url = `${origin}/${kind}/${idOrSlug}`;
     if (navigator.clipboard) {
       navigator.clipboard.writeText(url);
       notify(`Anonymous link for "${title}" copied to clipboard! Anyone can open and respond without login.`);
@@ -372,15 +384,64 @@ export const VotingModule: React.FC<VotingModuleProps> = ({
     }
   };
 
-  // Filtered lists based on audience filter
-  const isMatchAudience = (item: { targetType?: string; targetTeams?: string[]; targetUserIds?: string[] }) => {
+  // Visibility & Audience Filtering:
+  // Only show items created by this user OR sent to ALL/ANONYMOUS OR targeted to this user/their teams
+  const canUserSeeItem = (item: {
+    targetType?: string;
+    targetTeams?: string[];
+    targetUserIds?: string[];
+    createdBy?: string;
+  }) => {
+    const isCreator = Boolean(
+      item.createdBy &&
+        (item.createdBy === user.name || item.createdBy === user.id || item.createdBy === user.email)
+    );
+    if (isCreator) return true;
+    const tType = item.targetType || "ALL";
+    if (tType === "ALL" || tType === "ANONYMOUS") return true;
+    if (tType === "USERS") {
+      const uid = user.id || (user as any)._id;
+      const emailLower = (user.email || "").trim().toLowerCase();
+      return Boolean(
+        item.targetUserIds?.some(
+          (t) => t === uid || t.trim().toLowerCase() === emailLower
+        )
+      );
+    }
+    if (tType === "TEAMS") {
+      const myTeamNames = teams
+        .filter(
+          (team) =>
+            team.leadName === user.name ||
+            team.members?.some((m) => m.id === user.id || m.email === user.email)
+        )
+        .map((t) => t.name);
+      return Boolean(item.targetTeams?.some((tn) => myTeamNames.includes(tn)));
+    }
+    return false;
+  };
+
+  const isMatchAudience = (item: {
+    targetType?: string;
+    targetTeams?: string[];
+    targetUserIds?: string[];
+    createdBy?: string;
+  }) => {
+    if (!canUserSeeItem(item)) return false;
     if (audienceFilter === "ALL") return true;
     if (audienceFilter === "PUBLIC") return item.targetType === "ANONYMOUS";
     if (audienceFilter === "TEAMS") return item.targetType === "TEAMS";
     if (audienceFilter === "MINE") {
-      if (item.targetType === "ALL") return true;
-      if (item.targetType === "USERS") return item.targetUserIds?.includes(user.id);
-      return true;
+      return (
+        item.createdBy === user.name ||
+        item.createdBy === user.id ||
+        (item.targetType === "USERS" &&
+          Boolean(
+            item.targetUserIds?.some(
+              (t) => t === user.id || t.trim().toLowerCase() === (user.email || "").toLowerCase()
+            )
+          ))
+      );
     }
     return true;
   };
@@ -614,7 +675,7 @@ export const VotingModule: React.FC<VotingModuleProps> = ({
                         {/* Top Action Icons */}
                         <div className="flex items-center space-x-1">
                           <button
-                            onClick={() => copyShareLink(poll.id, poll.title)}
+                            onClick={() => copyShareLink(poll.slug || poll.id, poll.title, "poll")}
                             title="Copy shareable link for public/anonymous voting without login"
                             className="p-1.5 text-slate-400 hover:text-[#087FC4] hover:bg-[#E5F2FF] rounded-lg transition-colors cursor-pointer"
                           >
@@ -760,7 +821,7 @@ export const VotingModule: React.FC<VotingModuleProps> = ({
                     <div className="p-4 bg-[#F8FBFF] border-t border-[#E2EEFC] flex items-center justify-between text-[11px] text-[#647895]">
                       <span>Total ballots: <strong className="text-[#101C34]">{totalPollVotes}</strong></span>
                       <button
-                        onClick={() => copyShareLink(poll.id, poll.title)}
+                        onClick={() => copyShareLink(poll.slug || poll.id, poll.title, "poll")}
                         className="text-[#087FC4] hover:text-[#0868AE] font-semibold flex items-center space-x-1 cursor-pointer"
                       >
                         <ExternalLink className="w-3 h-3" />
@@ -851,7 +912,7 @@ export const VotingModule: React.FC<VotingModuleProps> = ({
 
                         <div className="flex items-center space-x-1">
                           <button
-                            onClick={() => copyShareLink(form.id, form.title)}
+                            onClick={() => copyShareLink(form.slug || form.id, form.title, "form")}
                             title="Copy shareable link for anonymous responses without login"
                             className="p-1.5 text-slate-400 hover:text-[#087FC4] hover:bg-[#E5F2FF] rounded-lg transition-colors cursor-pointer"
                           >
@@ -1135,7 +1196,7 @@ export const VotingModule: React.FC<VotingModuleProps> = ({
                     <div className="p-4 bg-[#F8FBFF] border-t border-[#E2EEFC] flex items-center justify-between text-[11px] text-[#647895]">
                       <span>Responses: <strong className="text-[#101C34]">{responseCount}</strong></span>
                       <button
-                        onClick={() => copyShareLink(form.id, form.title)}
+                        onClick={() => copyShareLink(form.slug || form.id, form.title, "form")}
                         className="text-[#087FC4] hover:text-[#0868AE] font-semibold flex items-center space-x-1 cursor-pointer"
                       >
                         <ExternalLink className="w-3 h-3" />
@@ -1195,14 +1256,32 @@ export const VotingModule: React.FC<VotingModuleProps> = ({
                 />
               </div>
 
+              <div>
+                <label className="font-bold text-[#101C34] block mb-1">Custom Public Link (Optional)</label>
+                <div className="flex items-center bg-[#F8FBFF] border border-[#E2EEFC] rounded-xl overflow-hidden focus-within:border-[#087FC4]">
+                  <span className="px-3 py-2 text-[11px] text-[#647895] bg-[#EEF5FC] border-r border-[#E2EEFC] shrink-0">/poll/</span>
+                  <input
+                    type="text"
+                    placeholder="e.g. hackathon-vote"
+                    value={newPoll.slug}
+                    onChange={(e) => setNewPoll({ ...newPoll, slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "-") })}
+                    className="w-full px-3 py-2 bg-transparent text-[#101C34] text-xs focus:outline-none"
+                  />
+                </div>
+              </div>
+
               {/* Distribution Target Selector */}
               <div className="p-3.5 bg-[#F8FBFF] rounded-2xl border border-[#E2EEFC] space-y-2.5">
                 <label className="font-bold text-[#101C34] block">Distribution Target *</label>
                 <div className="grid grid-cols-2 gap-2">
                   {[
-                    { id: "ALL", label: "All Members (Broadcast)", icon: Globe },
-                    { id: "TEAMS", label: "Specific Teams", icon: Layers },
-                    { id: "USERS", label: "Specific Accounts", icon: Users },
+                    ...(!isMember
+                      ? [
+                          { id: "ALL", label: "All Members (Broadcast)", icon: Globe },
+                          { id: "TEAMS", label: "Specific Teams", icon: Layers },
+                        ]
+                      : []),
+                    { id: "USERS", label: "Individuals (Email)", icon: Users },
                     { id: "ANONYMOUS", label: "Public Link (No Login)", icon: Link2 }
                   ].map((t) => {
                     const Icon = t.icon;
@@ -1256,10 +1335,35 @@ export const VotingModule: React.FC<VotingModuleProps> = ({
                   </div>
                 )}
 
-                {/* User Selection when USERS is chosen */}
+                {/* User Selection when USERS is chosen (Member chips + Add by Email) */}
                 {newPoll.targetType === "USERS" && (
-                  <div className="pt-2 border-t border-[#E2EEFC] space-y-1.5 animate-fadeIn">
-                    <span className="text-[11px] font-semibold text-[#101C34] block">Select Member Accounts:</span>
+                  <div className="pt-2 border-t border-[#E2EEFC] space-y-2 animate-fadeIn">
+                    <span className="text-[11px] font-semibold text-[#101C34] block">Select Individuals or Add by Email:</span>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="email"
+                        placeholder="Enter member email (e.g. name@gmail.com)..."
+                        value={pollEmailInput}
+                        onChange={(e) => setPollEmailInput(e.target.value)}
+                        className="flex-1 px-2.5 py-1.5 bg-white border border-[#E2EEFC] rounded-lg text-[11px] text-[#101C34] focus:outline-none focus:border-[#087FC4]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const em = pollEmailInput.trim().toLowerCase();
+                          if (!em.includes("@")) return;
+                          const matched = members.find((m) => m.email?.toLowerCase() === em);
+                          const val = matched ? matched.id : em;
+                          if (!newPoll.targetUserIds.includes(val)) {
+                            setNewPoll({ ...newPoll, targetUserIds: [...newPoll.targetUserIds, val] });
+                          }
+                          setPollEmailInput("");
+                        }}
+                        className="px-2.5 py-1.5 bg-[#087FC4] text-white rounded-lg text-[11px] font-semibold cursor-pointer"
+                      >
+                        + Add
+                      </button>
+                    </div>
                     <div className="flex flex-wrap gap-1.5 max-h-32 overflow-y-auto">
                       {members.map((m) => {
                         const isSelected = newPoll.targetUserIds.includes(m.id);
@@ -1520,14 +1624,32 @@ export const VotingModule: React.FC<VotingModuleProps> = ({
                 />
               </div>
 
+              <div>
+                <label className="font-bold text-[#101C34] block mb-1">Custom Public Link (Optional)</label>
+                <div className="flex items-center bg-[#F8FBFF] border border-[#E2EEFC] rounded-xl overflow-hidden focus-within:border-[#087FC4]">
+                  <span className="px-3 py-2 text-[11px] text-[#647895] bg-[#EEF5FC] border-r border-[#E2EEFC] shrink-0">/form/</span>
+                  <input
+                    type="text"
+                    placeholder="e.g. hackathon-30nov"
+                    value={newForm.slug}
+                    onChange={(e) => setNewForm({ ...newForm, slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "-") })}
+                    className="w-full px-3 py-2 bg-transparent text-[#101C34] text-xs focus:outline-none"
+                  />
+                </div>
+              </div>
+
               {/* Target Audience Selector */}
               <div className="p-3.5 bg-[#F8FBFF] rounded-2xl border border-[#E2EEFC] space-y-2.5">
                 <label className="font-bold text-[#101C34] block">Form Audience Scope *</label>
                 <div className="grid grid-cols-2 gap-2">
                   {[
-                    { id: "ALL", label: "All Members (Broadcast)", icon: Globe },
-                    { id: "TEAMS", label: "Specific Teams", icon: Layers },
-                    { id: "USERS", label: "Specific Accounts", icon: Users },
+                    ...(!isMember
+                      ? [
+                          { id: "ALL", label: "All Members (Broadcast)", icon: Globe },
+                          { id: "TEAMS", label: "Specific Teams", icon: Layers },
+                        ]
+                      : []),
+                    { id: "USERS", label: "Individuals (Email)", icon: Users },
                     { id: "ANONYMOUS", label: "Public Link (No Login)", icon: Link2 }
                   ].map((t) => {
                     const Icon = t.icon;

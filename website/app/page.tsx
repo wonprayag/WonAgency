@@ -118,6 +118,23 @@ export default function HomePage() {
           ],
         }));
         setMembers(mapped);
+        setCurrentUser((prev) => {
+          if (!prev) return prev;
+          const fresh = dbUsers.find((u) => u.id === prev.id || u.email === prev.email);
+          if (!fresh) return prev;
+          const updated = {
+            ...prev,
+            eidNumber: fresh.eidNumber,
+            sparkBalance: fresh.sparkBalance,
+            department: fresh.department,
+            bio: fresh.bio,
+            socialLinks: fresh.socialLinks ?? prev.socialLinks ?? [],
+          };
+          try {
+            localStorage.setItem("won_user", JSON.stringify(updated));
+          } catch {}
+          return updated;
+        });
       }
     });
 

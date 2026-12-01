@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import QRCode from "qrcode";
 import {
   ShieldCheck,
   Sparkles,
@@ -14,7 +15,10 @@ import {
   FileText,
   Loader2,
   Lock,
-  Sparkle
+  Sparkle,
+  Link2,
+  Plus,
+  Trash2
 } from "lucide-react";
 import { User, usersApi } from "../services/api";
 
@@ -27,14 +31,30 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({ user, onUpdateUser
   const [name, setName] = useState(user.name || "");
   const [department, setDepartment] = useState(user.department || "");
   const [bio, setBio] = useState(user.bio || "");
+  const [socialLinks, setSocialLinks] = useState<{ label: string; url: string }[]>(user.socialLinks || []);
   const [isSaving, setIsSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [profileQrUrl, setProfileQrUrl] = useState<string>("");
+
+  useEffect(() => {
+    const cleanId = (user.eidNumber || user.id || "").replace(/^#/, "");
+    const origin = typeof window !== "undefined" ? window.location.origin : "https://app.wonoriginals.online";
+    const verifyUrl = `${origin}/member/${encodeURIComponent(cleanId)}`;
+    QRCode.toDataURL(verifyUrl, {
+      width: 180,
+      margin: 1,
+      color: { dark: "#101C34", light: "#FFFFFF" },
+    })
+      .then(setProfileQrUrl)
+      .catch(() => setProfileQrUrl(""));
+  }, [user.eidNumber, user.id]);
 
   useEffect(() => {
     setName(user.name || "");
     setDepartment(user.department || "");
     setBio(user.bio || "");
-  }, [user.name, user.department, user.bio]);
+    setSocialLinks(user.socialLinks || []);
+  }, [user.name, user.department, user.bio, user.socialLinks]);
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -42,16 +62,30 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({ user, onUpdateUser
 
     try {
       const targetId = user.id || (user as any)._id || user.email;
+      const cleanLinks = socialLinks
+        .filter((l) => l.label.trim() && l.url.trim())
+        .map((l) => {
+          const lbl = l.label.trim();
+          let rawUrl = l.url.trim();
+          if (lbl.toLowerCase().includes("whatsapp") && !rawUrl.startsWith("http")) {
+            let digits = rawUrl.replace(/\D/g, "");
+            if (digits.length === 10) digits = `91${digits}`;
+            rawUrl = `https://wa.me/${digits}`;
+          }
+          return { label: lbl, url: rawUrl };
+        });
       const updated = await usersApi.updateProfile(targetId, {
         name: name.trim(),
         department: department.trim(),
         bio: bio.trim(),
+        socialLinks: cleanLinks,
       });
       if (onUpdateUser) {
         onUpdateUser({
           name: updated.name,
           department: updated.department,
           bio: updated.bio,
+          socialLinks: updated.socialLinks,
         });
       }
       setNotice("Personal profile changes saved successfully.");
@@ -121,7 +155,6 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({ user, onUpdateUser
           
           {/* 1. Official Digital Executive Pass Card */}
           <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-white via-[#F7FAFD] to-[#E9F3FE] p-6 sm:p-7 border border-[#D5E6F8] shadow-sm transition-all hover:shadow-md">
-            
             {/* Mountain Panorama Graphic at Card Bottom */}
             <div className="absolute right-0 bottom-0 left-0 h-36 opacity-30 pointer-events-none select-none z-0">
               <img
@@ -131,11 +164,9 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({ user, onUpdateUser
               />
             </div>
 
-            {/* Card Content - Higher Z-Index */}
             <div className="relative z-10 flex flex-col justify-between h-full space-y-6">
-              
-              {/* Header Strip: WON Logo + Pass Label + Super Admin Badge */}
-              <div className="flex items-center justify-between pb-4 border-b border-[#E0EEFC]">
+              {/* Header Strip: WON Logo + Pass Label + Role */}
+              <div className="flex items-center justify-between pb-2">
                 <div className="flex items-center space-x-2.5">
                   <img
                     src="/won-logo.png"
@@ -144,42 +175,52 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({ user, onUpdateUser
                   />
                   <span className="h-3 w-[1px] bg-[#D0E4FA]" />
                   <span className="text-[10px] tracking-widest uppercase font-semibold text-[#087FC4]">
-                    Executive Pass
+                    Agency ID Card
                   </span>
                 </div>
-
-                <span className="px-2.5 py-0.5 rounded-full bg-gradient-to-r from-amber-50 to-amber-100 border border-amber-300 text-amber-900 text-[10px] font-bold tracking-wider uppercase shadow-2xs">
-                  {roleBadgeText}
-                </span>
               </div>
 
-              {/* Avatar & User Details */}
-              <div className="flex items-center space-x-4">
-                <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-[#E0EEFC] to-[#BAE0FD] border-2 border-white shadow-xs text-[#0868AE] font-serif-fraunces font-bold text-2xl flex items-center justify-center shrink-0">
-                  {user.name.split(" ").map((n) => n[0]).join("")}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <h3 className="font-serif-fraunces text-2xl font-normal text-[#101C34] leading-tight truncate">
-                    {user.name}
-                  </h3>
-                  <p className="text-xs text-[#647895] font-sans mt-0.5 truncate">
-                    {user.email}
-                  </p>
-                  <div className="mt-2 inline-flex items-center space-x-1.5 text-[10px] text-emerald-800 bg-emerald-50/90 px-2.5 py-0.5 rounded-full border border-emerald-200 shadow-2xs">
-                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                    <span className="font-semibold tracking-wide">Root Access Verified</span>
+              {/* Avatar, User Details & Per-Profile QR */}
+              <div className="flex items-center justify-between gap-4">
+                <div className="flex items-center space-x-4 min-w-0 flex-1">
+                  <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-[#E0EEFC] to-[#BAE0FD] border-2 border-white shadow-xs text-[#0868AE] font-serif-fraunces font-bold text-2xl flex items-center justify-center shrink-0">
+                    {user.name.split(" ").map((n) => n[0]).join("").slice(0, 2).toUpperCase()}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <h3 className="font-serif-fraunces text-2xl font-normal text-[#101C34] leading-tight truncate">
+                      {user.name}
+                    </h3>
+                    <p className="text-xs font-medium text-[#087FC4] mt-0.5 truncate">
+                      {user.department || "General Operations"}
+                    </p>
+                    <p className="text-xs text-[#647895] font-sans mt-0.5 truncate">
+                      {user.email}
+                    </p>
                   </div>
                 </div>
+
+                {profileQrUrl && (
+                  <div className="shrink-0 p-1.5 rounded-xl bg-white/95 border border-[#D5E6F8] text-center shadow-2xs">
+                    <img
+                      src={profileQrUrl}
+                      alt="Member QR"
+                      className="w-16 h-16 object-contain block"
+                    />
+                    <span className="text-[8px] font-bold tracking-widest uppercase text-[#647895] block mt-0.5">
+                      Scan ID
+                    </span>
+                  </div>
+                )}
               </div>
 
               {/* Credentials & Balance Footer Strip */}
-              <div className="pt-4 border-t border-[#E0EEFC] grid grid-cols-2 gap-4 items-end">
+              <div className="pt-2 grid grid-cols-2 gap-4 items-end">
                 <div>
                   <span className="text-[10px] uppercase tracking-wider font-semibold text-[#647895] block mb-0.5">
-                    System E-ID
+                    Member ID
                   </span>
-                  <span className="font-mono text-xs font-bold text-[#101C34] tracking-wider">
-                    {user.eidNumber}
+                  <span className="text-xs font-semibold text-[#101C34] tracking-wide">
+                    {(user.eidNumber || user.id || "").replace(/^#/, "")}
                   </span>
                 </div>
 
@@ -326,6 +367,83 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({ user, onUpdateUser
                 placeholder="Describe your role, specialization, and focus in the agency..."
                 className="w-full text-xs py-3 px-3.5 bg-[#F8FBFF] border border-[#E2EEFC] rounded-xl text-[#101C34] placeholder-slate-400 focus:outline-none focus:border-[#087FC4] focus:bg-white focus:ring-2 focus:ring-[#087FC4]/10 transition-all font-sans resize-none leading-relaxed"
               />
+            </div>
+
+            {/* Field 5: Social Media Handles & Custom Link Buttons */}
+            <div className="space-y-3 pt-1">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-semibold text-[#101C34] flex items-center space-x-1.5">
+                  <Link2 className="w-3.5 h-3.5 text-[#087FC4]" />
+                  <span>Social Handles &amp; Custom Buttons</span>
+                </label>
+                <span className="text-[10px] text-[#647895]">
+                  Shown on your QR verification page
+                </span>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {["GitHub", "LinkedIn", "Instagram", "WhatsApp", "X", "Portfolio"].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setSocialLinks((prev) => [...prev, { label: preset, url: "" }])}
+                    className="px-2.5 py-1 rounded-lg bg-[#F1F7FD] hover:bg-[#E5F2FF] border border-[#D5E6F8] text-[#0868AE] text-[11px] font-semibold transition-colors cursor-pointer"
+                  >
+                    + {preset}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setSocialLinks((prev) => [...prev, { label: "", url: "" }])}
+                  className="px-2.5 py-1 rounded-lg bg-[#087FC4] hover:bg-[#0868AE] text-white text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>Custom Button</span>
+                </button>
+              </div>
+
+              {socialLinks.length > 0 && (
+                <div className="space-y-2">
+                  {socialLinks.map((item, idx) => (
+                    <div key={idx} className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        placeholder="Button Label (e.g. GitHub)"
+                        value={item.label}
+                        onChange={(e) => {
+                          const next = [...socialLinks];
+                          next[idx] = { ...next[idx], label: e.target.value };
+                          setSocialLinks(next);
+                        }}
+                        className="w-32 sm:w-40 text-xs py-2.5 px-3 bg-[#F8FBFF] border border-[#E2EEFC] rounded-xl text-[#101C34] placeholder-slate-400 focus:outline-none focus:border-[#087FC4] focus:bg-white"
+                      />
+                      <input
+                        type="text"
+                        placeholder={
+                          item.label.toLowerCase().includes("whatsapp")
+                            ? "Phone number (e.g. +91 9876543210)"
+                            : "https://..."
+                        }
+                        value={item.url}
+                        onChange={(e) => {
+                          const next = [...socialLinks];
+                          next[idx] = { ...next[idx], url: e.target.value };
+                          setSocialLinks(next);
+                        }}
+                        className="flex-1 text-xs py-2.5 px-3 bg-[#F8FBFF] border border-[#E2EEFC] rounded-xl text-[#101C34] placeholder-slate-400 focus:outline-none focus:border-[#087FC4] focus:bg-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setSocialLinks((prev) => prev.filter((_, i) => i !== idx))}
+                        className="p-2 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 transition-colors cursor-pointer"
+                        title="Remove"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Save Button Strip: Right-aligned, integrated */}

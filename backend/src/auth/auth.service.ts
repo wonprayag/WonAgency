@@ -45,31 +45,48 @@ export class AuthService implements OnModuleInit {
     try {
       const count = await this.userModel.countDocuments();
       if (count === 0) {
-        console.log('⚡ Initializing MongoDB user collection with initial accounts...');
-        const superAdminHash = await bcrypt.hash('Prayagkaushik4', 10);
-
+        const seedEmail = process.env.SEED_ADMIN_EMAIL?.trim().toLowerCase();
+        const seedPass = process.env.SEED_ADMIN_PASSWORD?.trim();
+        const seedName = process.env.SEED_ADMIN_NAME?.trim() || 'Agency Admin';
+        if (!seedEmail || !seedPass) {
+          console.log('ℹ️ No users in database and SEED_ADMIN_EMAIL/SEED_ADMIN_PASSWORD not set; skipping auto-seed.');
+          return;
+        }
+        const adminHash = await bcrypt.hash(seedPass, 10);
+        const dept = 'Executive';
         await this.userModel.insertMany([
           {
-            email: 'byprayag@gmail.com',
-            passwordHash: superAdminHash,
-            name: 'Prayag Kaushik',
+            email: seedEmail,
+            passwordHash: adminHash,
+            name: seedName,
             role: 'SUPER_ADMIN',
-            sparkBalance: 999.0,
-            eidNumber: 'WON-SA-0001',
-            department: 'Executive Leadership / Super Admin',
+            sparkBalance: 0.0,
+            eidNumber: this.formatMncId('1', new Date(), dept),
+            department: dept,
             allowedModules: ALL_MODULES,
           },
         ]);
-        console.log('✅ Initial MongoDB accounts successfully created and persisted.');
+        console.log('✅ Initial admin account provisioned from environment config.');
       } else {
         // Ensure existing users have allowedModules set if they were seeded before this update
         await this.userModel.updateMany(
           { allowedModules: { $exists: false } },
           { $set: { allowedModules: ALL_MODULES } },
         );
+        // Normalize legacy IDs (e.g. containing '-' or missing department letters) to WON<YY><DEPT2><SEQ3>
+        const usersToNormalize = await this.userModel.find({
+          $or: [{ eidNumber: /-/ }, { eidNumber: /^WON\d{6}$/ }],
+        }).exec();
+        for (const u of usersToNormalize) {
+          const joinedAt: Date = (u as any).createdAt
+            ? new Date((u as any).createdAt)
+            : u._id.getTimestamp();
+          u.eidNumber = this.formatMncId(u.eidNumber, joinedAt, u.department);
+          await u.save();
+        }
       }
     } catch (err: any) {
-      console.error('Failed to seed initial MongoDB users:', err.message);
+      console.error('Failed to initialize MongoDB users:', err.message);
     }
   }
 
@@ -120,6 +137,7 @@ export class AuthService implements OnModuleInit {
         department: user.department,
         bio: user.bio || '',
         allowedModules: modules,
+        socialLinks: user.socialLinks || [],
       },
     };
   }
@@ -170,6 +188,46 @@ export class AuthService implements OnModuleInit {
     this.resetCodes.delete(cleanEmail);
 
     return { ok: true, message: 'Password updated successfully. You can now log in.' };
+  }
+
+  private formatMncId(rawEid: string, joinedAt: Date, department = 'General'): string {
+    const clean = (rawEid || '').trim().toUpperCase();
+    if (/^WON\d{2}[A-Z]{2}\d{3,}$/.test(clean)) return clean;
+    const yy = String(joinedAt.getFullYear()).slice(-2);
+    const deptLetters = (department || 'GN').replace(/[^a-zA-Z]/g, '').toUpperCase();
+    const deptCode = (deptLetters.length >= 2 ? deptLetters.slice(0, 2) : `${deptLetters}X`).slice(0, 2);
+    const digitsMatch = clean.match(/(\d+)$/);
+    const seq = (digitsMatch ? digitsMatch[1] : '001').padStart(3, '0').slice(-3);
+    return `WON${yy}${deptCode}${seq}`;
+  }
+
+  async verifyMemberByEid(eidOrId: string) {
+    const clean = decodeURIComponent(eidOrId || '').trim();
+    if (!clean) return { verified: false };
+    const query: any = Types.ObjectId.isValid(clean)
+      ? { $or: [{ _id: clean }, { eidNumber: new RegExp(`^${clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') }] }
+      : { eidNumber: new RegExp(`^${clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') };
+    const user = await this.userModel.findOne(query).exec();
+    if (!user) return { verified: false, eidNumber: clean };
+    const joinedAt: Date = (user as any).createdAt
+      ? new Date((user as any).createdAt)
+      : user._id.getTimestamp();
+    const daysInAgency = Math.max(
+      1,
+      Math.floor((Date.now() - joinedAt.getTime()) / (1000 * 60 * 60 * 24)),
+    );
+    return {
+      verified: true,
+      id: user._id.toString(),
+      name: user.name,
+      email: user.email,
+      department: user.department || 'General Operations',
+      eidNumber: user.eidNumber || user._id.toString(),
+      bio: user.bio || '',
+      joinedDate: joinedAt.toISOString().split('T')[0],
+      daysInAgency,
+      socialLinks: user.socialLinks || [],
+    };
   }
 
   /**
@@ -225,6 +283,7 @@ export class AuthService implements OnModuleInit {
       eidNumber: u.eidNumber,
       department: u.department,
       bio: u.bio || '',
+      socialLinks: u.socialLinks || [],
       allowedModules:
         u.allowedModules && u.allowedModules.length > 0
           ? u.allowedModules
@@ -262,8 +321,11 @@ export class AuthService implements OnModuleInit {
     }
 
     const hash = await bcrypt.hash(data.pass, 10);
-    const eid =
-      data.eidNumber?.trim() || `WON-${Math.floor(1000 + Math.random() * 9000)}`;
+    const totalUsers = await this.userModel.countDocuments();
+    const dept = data.department || 'Engineering & Design';
+    const eid = data.eidNumber?.trim()
+      ? data.eidNumber.trim().replace(/[^a-zA-Z0-9]/g, '').toUpperCase()
+      : this.formatMncId(String(totalUsers + 1), new Date(), dept);
 
     const modules =
       data.allowedModules && data.allowedModules.length > 0
@@ -357,7 +419,7 @@ export class AuthService implements OnModuleInit {
    */
   async updateProfile(
     idOrEmail: string,
-    data: { name?: string; bio?: string; department?: string },
+    data: { name?: string; bio?: string; department?: string; socialLinks?: { label: string; url: string }[] },
   ) {
     if (!idOrEmail) {
       throw new BadRequestException('User ID or email is required');
@@ -377,6 +439,15 @@ export class AuthService implements OnModuleInit {
     if (data.name !== undefined) user.name = data.name.trim();
     if (data.bio !== undefined) user.bio = data.bio.trim();
     if (data.department !== undefined) user.department = data.department.trim();
+    if (data.socialLinks !== undefined && Array.isArray(data.socialLinks)) {
+      user.socialLinks = data.socialLinks
+        .filter((l) => l && l.label?.trim() && l.url?.trim())
+        .map((l) => ({
+          label: l.label.trim(),
+          url: l.url.trim(),
+        }));
+      user.markModified('socialLinks');
+    }
 
     await user.save();
 
@@ -389,8 +460,9 @@ export class AuthService implements OnModuleInit {
       sparkBalance: user.sparkBalance,
       eidNumber: user.eidNumber,
       department: user.department,
-      bio: user.bio,
+      bio: user.bio || '',
       allowedModules: user.allowedModules,
+      socialLinks: user.socialLinks || [],
     };
   }
 }
