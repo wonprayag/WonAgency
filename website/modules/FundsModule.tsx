@@ -43,6 +43,8 @@ import {
   fundsApi,
   projectsApi,
   usersApi,
+  signatureConsentApi,
+  SignatureRequestRecord,
 } from "../services/api";
 
 interface FundsModuleProps {
@@ -97,12 +99,15 @@ export const FundsModule: React.FC<FundsModuleProps> = ({ user, funds, setFunds 
     notes?: string;
     proofUrl?: string;
     approvedBy?: string;
+    teamMembers?: { userId: string; name: string }[];
   }
 
   const [selectedReceiptForVoucher, setSelectedReceiptForVoucher] = useState<ActiveReceiptData | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string>("");
   const [invoiceRecipientEmail, setInvoiceRecipientEmail] = useState("");
   const [isSendingInvoice, setIsSendingInvoice] = useState(false);
+  const [fundSigRequests, setFundSigRequests] = useState<SignatureRequestRecord[]>([]);
+  const [requestingFundSigId, setRequestingFundSigId] = useState<string | null>(null);
 
   const openExpenseReceipt = (exp: ExpenseReceipt) => {
     setSelectedReceiptForVoucher({
@@ -119,6 +124,7 @@ export const FundsModule: React.FC<FundsModuleProps> = ({ user, funds, setFunds 
       notes: exp.notes,
       proofUrl: exp.proofUrl,
       approvedBy: exp.approvedBy || "Admin",
+      teamMembers: exp.teamMembers || [],
     });
   };
 
@@ -136,6 +142,7 @@ export const FundsModule: React.FC<FundsModuleProps> = ({ user, funds, setFunds 
       date: inflow.date,
       notes: inflow.notes,
       approvedBy: inflow.depositedBy,
+      teamMembers: inflow.teamMembers || [],
     });
   };
 
@@ -153,7 +160,149 @@ export const FundsModule: React.FC<FundsModuleProps> = ({ user, funds, setFunds 
       date: req.disbursedDate || (req.createdAt ? req.createdAt.split("T")[0] : new Date().toISOString().split("T")[0]),
       notes: req.reason,
       approvedBy: req.reviewedBy || (req.status === "PENDING" ? "Awaiting Review" : "Admin"),
+      teamMembers: req.teamMembers || [],
     });
+  };
+
+  const findUserMatch = (id?: string, name?: string): User | undefined => {
+    const cleanName = (name || "").trim().toLowerCase();
+    if (id) {
+      const byId = allUsersList.find((u) => u.id === id || u._id === id);
+      if (byId) return byId;
+      if (user.id === id || user._id === id) return user;
+    }
+    if (cleanName) {
+      const byName = allUsersList.find((u) => u.name.trim().toLowerCase() === cleanName);
+      if (byName) return byName;
+      if (user.name.trim().toLowerCase() === cleanName) return user;
+    }
+    return undefined;
+  };
+
+  const resolveReceiptSignatories = (receipt: ActiveReceiptData) => {
+    const getConsentStatus = (targetId?: string): "SELF" | "APPROVED" | "PENDING" | "DECLINED" | "NONE" => {
+      if (!targetId) return "NONE";
+      if (targetId === user.id || targetId === user._id) return "SELF";
+      const match = fundSigRequests.find((r) => r.targetUserId === targetId);
+      return match ? match.status : "NONE";
+    };
+
+    const buildEntry = (
+      key: string,
+      matchedUser: User | undefined,
+      fallbackName: string,
+      role: string
+    ) => {
+      const targetId = matchedUser?.id || matchedUser?._id || "";
+      const consentStatus = getConsentStatus(targetId);
+      const hasSigOnFile = Boolean(matchedUser?.signatureDataUrl);
+      const authorized = consentStatus === "SELF" || consentStatus === "APPROVED";
+      return {
+        key,
+        userId: targetId,
+        name: matchedUser?.name || fallbackName,
+        role,
+        hasSigOnFile,
+        consentStatus,
+        signatureDataUrl: authorized ? (matchedUser?.signatureDataUrl || "") : "",
+      };
+    };
+
+    const list: ReturnType<typeof buildEntry>[] = [];
+    const primaryUser = findUserMatch(receipt.usedById, receipt.usedBy);
+    const primaryName = primaryUser?.name || receipt.usedBy || "Member";
+    const primaryRole =
+      receipt.type === "DEPOSIT"
+        ? "Deposited By"
+        : receipt.type === "REQUEST"
+        ? "Requested By"
+        : "Recipient / Used By";
+
+    list.push(
+      buildEntry(
+        `primary-${primaryUser?.id || primaryName.toLowerCase()}`,
+        primaryUser,
+        primaryName,
+        primaryRole
+      )
+    );
+
+    const approverName = (receipt.approvedBy || "").trim();
+    if (approverName && approverName !== "Awaiting Review" && approverName !== "Admin") {
+      const approverUser = findUserMatch(undefined, approverName);
+      const approverKey = `primary-${approverUser?.id || approverName.toLowerCase()}`;
+      const sameAsPrimary =
+        list[0].key === approverKey ||
+        list[0].name.trim().toLowerCase() === (approverUser?.name || approverName).trim().toLowerCase();
+      if (sameAsPrimary) {
+        list[0].role =
+          receipt.type === "DEPOSIT"
+            ? "Deposited & Authorized By"
+            : receipt.type === "REQUEST"
+            ? "Requested & Approved By"
+            : "Recipient & Authorized By";
+      } else {
+        list.push(
+          buildEntry(
+            `approver-${approverUser?.id || approverName.toLowerCase()}`,
+            approverUser,
+            approverName,
+            receipt.type === "RELEASE" ? "Authorized & Released By" : "Approved By"
+          )
+        );
+      }
+    }
+
+    (receipt.teamMembers || []).forEach((tm) => {
+      const tmUser = findUserMatch(tm.userId, tm.name);
+      const tmName = tmUser?.name || tm.name;
+      const alreadyAdded = list.some(
+        (s) => s.name.trim().toLowerCase() === tmName.trim().toLowerCase()
+      );
+      if (!alreadyAdded && tmName) {
+        list.push(
+          buildEntry(
+            `team-${tmUser?.id || tm.userId || tmName.toLowerCase()}`,
+            tmUser,
+            tmName,
+            "Team Co-Signatory"
+          )
+        );
+      }
+    });
+
+    return list;
+  };
+
+  const refreshFundSigRequests = async (receiptRef: string) => {
+    const list = await signatureConsentApi.getByContext(receiptRef);
+    setFundSigRequests(list);
+  };
+
+  const handleRequestFundSignature = async (targetUserId: string, targetName: string) => {
+    if (!selectedReceiptForVoucher || !targetUserId) return;
+    setRequestingFundSigId(targetUserId);
+    try {
+      const res = await signatureConsentApi.request({
+        requesterId: user.id,
+        requesterName: user.name,
+        targetUserId,
+        contextType: "FUND",
+        contextId: selectedReceiptForVoucher.receiptRef,
+        contextTitle: `${selectedReceiptForVoucher.title} (Ref ${selectedReceiptForVoucher.receiptRef})`,
+      });
+      await refreshFundSigRequests(selectedReceiptForVoucher.receiptRef);
+      showToast(
+        res.emailSent
+          ? `Signature approval email sent to ${targetName}!`
+          : `Request saved, but email delivery failed.`,
+        res.emailSent ? "success" : "info"
+      );
+    } catch (err: any) {
+      showToast(err?.message || "Failed to request signature", "error");
+    } finally {
+      setRequestingFundSigId(null);
+    }
   };
 
   // Auto-fill recipient email & generate QR verification code when opening a receipt
@@ -161,8 +310,10 @@ export const FundsModule: React.FC<FundsModuleProps> = ({ user, funds, setFunds 
     if (!selectedReceiptForVoucher) {
       setInvoiceRecipientEmail("");
       setQrDataUrl("");
+      setFundSigRequests([]);
       return;
     }
+    refreshFundSigRequests(selectedReceiptForVoucher.receiptRef);
     const matched = allUsersList.find(
       (u) =>
         u.id === selectedReceiptForVoucher.usedById ||
@@ -189,6 +340,9 @@ export const FundsModule: React.FC<FundsModuleProps> = ({ user, funds, setFunds 
     try {
       const origin = typeof window !== "undefined" ? window.location.origin : "http://localhost:3000";
       const verifyUrl = `${origin}/verify/${encodeURIComponent(selectedReceiptForVoucher.receiptRef)}`;
+      const signatories = resolveReceiptSignatories(selectedReceiptForVoucher).filter(
+        (s) => s.signatureDataUrl
+      );
       const res = await fetch("/api/send-invoice", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -206,6 +360,11 @@ export const FundsModule: React.FC<FundsModuleProps> = ({ user, funds, setFunds 
           notes: selectedReceiptForVoucher.notes,
           proofUrl: selectedReceiptForVoucher.proofUrl,
           approvedBy: selectedReceiptForVoucher.approvedBy,
+          signatories: signatories.map((s) => ({
+            name: s.name,
+            role: s.role,
+            signatureDataUrl: s.signatureDataUrl,
+          })),
           verifyUrl,
         }),
       });
@@ -227,6 +386,7 @@ export const FundsModule: React.FC<FundsModuleProps> = ({ user, funds, setFunds 
   const [reqReason, setReqReason] = useState("");
   const [reqWorkProject, setReqWorkProject] = useState("General Operations");
   const [reqUrgency, setReqUrgency] = useState<"NORMAL" | "URGENT">("NORMAL");
+  const [reqTeamMembers, setReqTeamMembers] = useState<{ userId: string; name: string }[]>([]);
   const [isSubmittingReq, setIsSubmittingReq] = useState(false);
 
   // Form states: 2. Deposit Capital
@@ -234,6 +394,7 @@ export const FundsModule: React.FC<FundsModuleProps> = ({ user, funds, setFunds 
   const [depSource, setDepSource] = useState("Client Milestone Retainer");
   const [depNotes, setDepNotes] = useState("");
   const [depDate, setDepDate] = useState(new Date().toISOString().split("T")[0]);
+  const [depTeamMembers, setDepTeamMembers] = useState<{ userId: string; name: string }[]>([]);
   const [isSubmittingDep, setIsSubmittingDep] = useState(false);
 
   // Form states: 3. Create Expense Receipt
@@ -246,7 +407,60 @@ export const FundsModule: React.FC<FundsModuleProps> = ({ user, funds, setFunds 
   const [expNotes, setExpNotes] = useState("");
   const [expProofUrl, setExpProofUrl] = useState("");
   const [expDate, setExpDate] = useState(new Date().toISOString().split("T")[0]);
+  const [expTeamMembers, setExpTeamMembers] = useState<{ userId: string; name: string }[]>([]);
   const [isSubmittingExp, setIsSubmittingExp] = useState(false);
+
+  const toggleTeamMember = (
+    setter: React.Dispatch<React.SetStateAction<{ userId: string; name: string }[]>>,
+    member: User
+  ) => {
+    setter((prev) =>
+      prev.some((m) => m.userId === member.id)
+        ? prev.filter((m) => m.userId !== member.id)
+        : [...prev, { userId: member.id, name: member.name }]
+    );
+  };
+
+  const renderTeamSignatoryPicker = (
+    selected: { userId: string; name: string }[],
+    setter: React.Dispatch<React.SetStateAction<{ userId: string; name: string }[]>>,
+    excludeId?: string
+  ) => {
+    const candidates = allUsersList.filter((u) => u.id !== excludeId);
+    if (candidates.length === 0) return null;
+    return (
+      <div>
+        <div className="flex items-center justify-between mb-1.5">
+          <label className="text-xs font-semibold text-[#101C34]">
+            Team Co-Signatories (Optional)
+          </label>
+          <span className="text-[10px] text-[#647895]">
+            {selected.length > 0 ? `${selected.length} team member(s) attached` : "Signatures auto-attached to receipt"}
+          </span>
+        </div>
+        <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto p-2 rounded-xl bg-[#F4F8FC] border border-[#DCE8F5]">
+          {candidates.map((m) => {
+            const active = selected.some((s) => s.userId === m.id);
+            return (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => toggleTeamMember(setter, m)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                  active
+                    ? "bg-[#087FC4] text-white border-[#087FC4]"
+                    : "bg-white text-[#101C34] border-[#DCE8F5] hover:border-[#087FC4]"
+                }`}
+              >
+                {active ? "✓ " : "+ "}
+                {m.name}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
 
   const showToast = (text: string, type: "success" | "error" | "info" = "info") => {
     setActionNotice({ type, text });
@@ -305,6 +519,7 @@ export const FundsModule: React.FC<FundsModuleProps> = ({ user, funds, setFunds 
         requestedById: user.id,
         userEid: user.eidNumber || "WON-MB-0000",
         urgency: reqUrgency,
+        teamMembers: reqTeamMembers,
       });
 
       setRequestsList((prev) => [created, ...prev]);
@@ -312,6 +527,7 @@ export const FundsModule: React.FC<FundsModuleProps> = ({ user, funds, setFunds 
       setReqTitle("");
       setReqAmount("");
       setReqReason("");
+      setReqTeamMembers([]);
       setIsRequestModalOpen(false);
       await loadTreasuryData();
     } catch (err: any) {
@@ -338,6 +554,7 @@ export const FundsModule: React.FC<FundsModuleProps> = ({ user, funds, setFunds 
         depositedById: user.id,
         notes: depNotes.trim(),
         date: depDate,
+        teamMembers: depTeamMembers,
       });
 
       setFunds(res.fund);
@@ -345,6 +562,7 @@ export const FundsModule: React.FC<FundsModuleProps> = ({ user, funds, setFunds 
       showToast(`Deposited ₹${Number(depAmount).toLocaleString("en-IN")} into Agency Treasury!`, "success");
       setDepAmount("");
       setDepNotes("");
+      setDepTeamMembers([]);
       setIsDepositModalOpen(false);
       await loadTreasuryData();
     } catch (err: any) {
@@ -375,6 +593,7 @@ export const FundsModule: React.FC<FundsModuleProps> = ({ user, funds, setFunds 
         notes: expNotes.trim(),
         proofUrl: expProofUrl.trim(),
         approvedBy: user.name,
+        teamMembers: expTeamMembers,
       });
 
       setFunds(res.fund);
@@ -384,6 +603,7 @@ export const FundsModule: React.FC<FundsModuleProps> = ({ user, funds, setFunds 
       setExpAmount("");
       setExpNotes("");
       setExpProofUrl("");
+      setExpTeamMembers([]);
       setIsExpenseModalOpen(false);
       openExpenseReceipt(res.receipt);
       await loadTreasuryData();
@@ -1247,6 +1467,8 @@ export const FundsModule: React.FC<FundsModuleProps> = ({ user, funds, setFunds 
                 />
               </div>
 
+              {renderTeamSignatoryPicker(reqTeamMembers, setReqTeamMembers, user.id)}
+
               <div className="pt-4 border-t border-[#EDF4FB] flex items-center justify-end gap-3">
                 <button
                   type="button"
@@ -1434,6 +1656,8 @@ export const FundsModule: React.FC<FundsModuleProps> = ({ user, funds, setFunds 
                   className="w-full text-xs py-2 px-3 bg-[#F4F8FC] border border-[#DCE8F5] focus:bg-white focus:border-[#087FC4] rounded-xl text-[#101C34]"
                 />
               </div>
+
+              {renderTeamSignatoryPicker(depTeamMembers, setDepTeamMembers, user.id)}
 
               <div className="pt-4 border-t border-[#EDF4FB] flex items-center justify-end gap-3">
                 <button
@@ -1697,6 +1921,8 @@ export const FundsModule: React.FC<FundsModuleProps> = ({ user, funds, setFunds 
                   className="w-full text-xs py-2 px-3 bg-[#F4F8FC] border border-[#DCE8F5] focus:bg-white focus:border-[#087FC4] rounded-xl text-[#101C34]"
                 />
               </div>
+
+              {renderTeamSignatoryPicker(expTeamMembers, setExpTeamMembers, expUsedById)}
 
               <div className="pt-4 border-t border-[#EDF4FB] flex items-center justify-end gap-3">
                 <button
@@ -1995,6 +2221,124 @@ export const FundsModule: React.FC<FundsModuleProps> = ({ user, funds, setFunds 
                   </div>
                 </div>
               </div>
+
+              {/* Authorized Signatories Strip (Clean Unboxed MNC Layout) */}
+              {(() => {
+                const signatories = resolveReceiptSignatories(selectedReceiptForVoucher);
+                const withSigs = signatories.filter((s) => s.signatureDataUrl);
+                const pendingApproval = signatories.filter(
+                  (s) => s.hasSigOnFile && !s.signatureDataUrl && s.userId && s.userId !== user.id
+                );
+                if (withSigs.length === 0 && pendingApproval.length === 0) return null;
+
+                return (
+                  <div className="pt-5 border-t border-slate-200 space-y-4">
+                    {withSigs.length === 1 ? (
+                      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-6">
+                        <div className="space-y-0.5">
+                          <p className="text-[10px] font-bold uppercase tracking-widest text-slate-400">
+                            Electronic Authorization
+                          </p>
+                          <p className="text-xs font-medium text-slate-700">
+                            Digitally signed &amp; verified • Ref {selectedReceiptForVoucher.receiptRef}
+                          </p>
+                          <p className="text-[10px] text-slate-400">
+                            Issued {selectedReceiptForVoucher.date} • WON Originals Finance
+                          </p>
+                        </div>
+
+                        <div className="sm:text-right min-w-[200px]">
+                          <div className="h-14 flex items-end sm:justify-end pb-1">
+                            <img
+                              src={withSigs[0].signatureDataUrl}
+                              alt={`${withSigs[0].name} signature`}
+                              className="max-h-14 max-w-[200px] object-contain object-bottom"
+                            />
+                          </div>
+                          <div className="pt-1.5 border-t border-slate-400">
+                            <p className="text-xs font-bold text-slate-900 leading-tight">
+                              {withSigs[0].name}
+                            </p>
+                            <p className="text-[10px] font-medium text-slate-500 mt-0.5">
+                              {withSigs[0].role}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    ) : withSigs.length > 1 ? (
+                      <div
+                        className={`grid gap-8 ${
+                          withSigs.length === 2
+                            ? "grid-cols-1 sm:grid-cols-2"
+                            : "grid-cols-1 sm:grid-cols-3"
+                        }`}
+                      >
+                        {withSigs.map((sig) => (
+                          <div key={sig.key} className="flex flex-col justify-end">
+                            <div className="h-14 flex items-end justify-start pb-1">
+                              <img
+                                src={sig.signatureDataUrl}
+                                alt={`${sig.name} signature`}
+                                className="max-h-14 max-w-[180px] object-contain object-bottom"
+                              />
+                            </div>
+                            <div className="pt-1.5 border-t border-slate-400">
+                              <p className="text-xs font-bold text-slate-900 leading-tight truncate">
+                                {sig.name}
+                              </p>
+                              <p className="text-[10px] font-medium text-slate-500 mt-0.5 truncate">
+                                {sig.role}
+                              </p>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+
+                    {pendingApproval.length > 0 && (
+                      <div className="no-print-invoice space-y-2 pt-2">
+                        {pendingApproval.map((sig) => (
+                          <div
+                            key={`req-${sig.key}`}
+                            className="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2 text-amber-900"
+                          >
+                            <span>
+                              {sig.consentStatus === "PENDING"
+                                ? `Waiting for ${sig.name} (${sig.role}) to approve signature via email.`
+                                : sig.consentStatus === "DECLINED"
+                                ? `${sig.name} declined signature attachment.`
+                                : `${sig.name}'s signature requires their email approval before attaching.`}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              {sig.consentStatus === "PENDING" && (
+                                <button
+                                  type="button"
+                                  onClick={() => refreshFundSigRequests(selectedReceiptForVoucher.receiptRef)}
+                                  className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-amber-800 font-semibold cursor-pointer hover:bg-amber-100"
+                                >
+                                  Refresh
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={requestingFundSigId === sig.userId}
+                                onClick={() => handleRequestFundSignature(sig.userId, sig.name)}
+                                className="px-3 py-1 rounded-lg bg-[#087FC4] hover:bg-[#0868AE] disabled:bg-slate-300 text-white font-semibold cursor-pointer"
+                              >
+                                {requestingFundSigId === sig.userId
+                                  ? "Sending..."
+                                  : sig.consentStatus === "PENDING"
+                                  ? "Resend Approval Link"
+                                  : "Request Signature"}
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Official Footer */}
               <div className="pt-4 border-t border-slate-100 text-center text-[11px] text-slate-400">

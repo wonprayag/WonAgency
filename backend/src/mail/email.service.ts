@@ -370,4 +370,96 @@ export class EmailService {
       return { success: false, error: msg };
     }
   }
+
+  /**
+   * Send Signature Consent Approval Email with single-use Approve/Decline link
+   */
+  async sendSignatureConsentEmail(
+    toEmail: string,
+    targetName: string,
+    requesterName: string,
+    contextTitle: string,
+    contextType: string,
+    rawToken: string,
+  ) {
+    const baseUrl = (
+      this.configService.get<string>('FRONTEND_URL') || 'https://app.wonoriginals.online'
+    ).replace(/\/+$/, '');
+    const consentUrl = `${baseUrl}/sign-consent?token=${encodeURIComponent(rawToken)}`;
+    const docKind = contextType === 'FUND' ? 'Fund Voucher / Receipt' : 'Agency Document';
+
+    try {
+      const { data, error } = await this.resend.emails.send({
+        from: this.fromEmail,
+        to: [toEmail],
+        subject: `Signature Approval Request from ${requesterName} — ${contextTitle}`,
+        html: `
+          <!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+          <html xmlns="http://www.w3.org/1999/xhtml" lang="en">
+          <head>
+            <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
+            <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+            <title>Signature Approval Request</title>
+          </head>
+          <body style="margin: 0; padding: 0; background-color: #f4f4f5; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
+            <table width="100%" border="0" cellspacing="0" cellpadding="0" style="background-color: #f4f4f5; padding: 40px 16px;">
+              <tr>
+                <td align="center">
+                  <table width="100%" border="0" cellspacing="0" cellpadding="0" style="max-width: 520px; background-color: #ffffff; border: 1px solid #e4e4e7; border-radius: 16px; overflow: hidden;">
+                    <tr>
+                      <td style="padding: 24px 36px; background-color: #09090b;">
+                        <img src="https://iili.io/oKRgCKb.png" alt="WON Originals" width="120" style="display: block; width: 120px; height: auto;" />
+                      </td>
+                    </tr>
+                    <tr>
+                      <td style="padding: 32px 36px;">
+                        <h1 style="margin: 0 0 12px 0; font-size: 19px; font-weight: 700; color: #09090b;">Signature Consent Request</h1>
+                        <p style="margin: 0 0 14px 0; font-size: 14px; line-height: 1.6; color: #3f3f46;">
+                          Hello ${targetName},
+                        </p>
+                        <p style="margin: 0 0 18px 0; font-size: 14px; line-height: 1.6; color: #52525b;">
+                          <strong>${requesterName}</strong> is requesting your permission to attach your digital signature to the following ${docKind}:
+                        </p>
+                        <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px 16px; margin: 0 0 24px 0;">
+                          <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: #64748b;">${docKind}</div>
+                          <div style="font-size: 14px; font-weight: 700; color: #0f172a; margin-top: 4px;">${contextTitle}</div>
+                        </div>
+                        <table border="0" cellspacing="0" cellpadding="0" style="margin: 0 0 22px 0;">
+                          <tr>
+                            <td align="center" style="border-radius: 8px; background-color: #087fc4;">
+                              <a href="${consentUrl}" target="_blank" style="display: inline-block; padding: 12px 28px; font-size: 14px; font-weight: 600; color: #ffffff; text-decoration: none; border-radius: 8px;">
+                                Review &amp; Approve / Decline
+                              </a>
+                            </td>
+                          </tr>
+                        </table>
+                        <p style="margin: 0 0 8px 0; font-size: 12px; color: #71717a;">
+                          Or copy this link into your browser:
+                        </p>
+                        <div style="background-color: #f4f4f5; border: 1px solid #e4e4e7; border-radius: 8px; padding: 10px 12px; word-break: break-all;">
+                          <a href="${consentUrl}" target="_blank" style="font-family: monospace; font-size: 11.5px; color: #09090b;">${consentUrl}</a>
+                        </div>
+                        <p style="margin: 18px 0 0 0; font-size: 12px; color: #71717a;">
+                          Your signature will <strong>not</strong> be attached unless you explicitly approve this request. This link expires in 48 hours and can only be used once.
+                        </p>
+                      </td>
+                    </tr>
+                  </table>
+                </td>
+              </tr>
+            </table>
+          </body>
+          </html>
+        `,
+      });
+      if (error) {
+        this.logger.warn(`Signature consent email error: ${error.message}`);
+        return { success: false, error: error.message };
+      }
+      return { success: true, emailId: data?.id };
+    } catch (err: any) {
+      this.logger.error('Failed to send signature consent email', err);
+      return { success: false, error: err?.message || 'Email send failed' };
+    }
+  }
 }

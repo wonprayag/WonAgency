@@ -88,7 +88,7 @@ export class AuthController {
   @Put('profile/:id')
   async updateProfile(
     @Param('id') id: string,
-    @Body() body: { name?: string; bio?: string; department?: string; socialLinks?: { label: string; url: string }[] },
+    @Body() body: { name?: string; bio?: string; department?: string; socialLinks?: { label: string; url: string }[]; signatureDataUrl?: string },
   ) {
     return this.authService.updateProfile(id, body);
   }
@@ -96,6 +96,38 @@ export class AuthController {
   @Delete('users/:id')
   async deleteUser(@Param('id') id: string) {
     return this.authService.deleteUser(id);
+  }
+
+  @Post('signature-requests')
+  async createSignatureRequest(
+    @Body()
+    body: {
+      requesterId: string;
+      requesterName: string;
+      targetUserId: string;
+      contextType: 'DOC' | 'FUND';
+      contextId: string;
+      contextTitle: string;
+    },
+  ) {
+    return this.authService.createSignatureRequest(body);
+  }
+
+  @Get('signature-requests')
+  async getSignatureRequests(@Query('contextId') contextId: string) {
+    return this.authService.getSignatureRequestsForContext(contextId);
+  }
+
+  @Get('signature-consent')
+  async getSignatureConsent(@Query('token') token: string) {
+    return this.authService.getSignatureConsentDetails(token);
+  }
+
+  @Post('signature-consent')
+  async respondSignatureConsent(
+    @Body() body: { token: string; decision: 'APPROVED' | 'DECLINED' },
+  ) {
+    return this.authService.respondSignatureConsent(body.token, body.decision);
   }
 
   @Get('health')

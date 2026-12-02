@@ -26,8 +26,23 @@ export async function POST(request: Request) {
       notes,
       proofUrl,
       approvedBy,
+      approverSignatureUrl,
+      signatories,
       verifyUrl,
     } = body;
+
+    const normalizedSignatories: { name: string; role: string; signatureDataUrl: string }[] = Array.isArray(signatories)
+      ? signatories.filter(
+          (s: any) =>
+            s &&
+            typeof s.signatureDataUrl === 'string' &&
+            s.signatureDataUrl.startsWith('data:image/')
+        )
+      : approverSignatureUrl &&
+        typeof approverSignatureUrl === 'string' &&
+        approverSignatureUrl.startsWith('data:image/')
+      ? [{ name: approvedBy || 'Authorized Signatory', role: 'Authorized Signatory', signatureDataUrl: approverSignatureUrl }]
+      : [];
 
     if (!toEmail || typeof toEmail !== 'string' || !toEmail.includes('@')) {
       return NextResponse.json(
@@ -172,6 +187,44 @@ export async function POST(request: Request) {
                     </table>
                   </td>
                 </tr>
+
+                ${normalizedSignatories.length > 0
+                  ? `
+                <tr>
+                  <td style="padding: 12px 22px 22px 22px; border-top: 1px solid #e2e8f0;">
+                    <table width="100%" border="0" cellspacing="0" cellpadding="0">
+                      <tr>
+                        ${normalizedSignatories.length === 1
+                          ? `
+                        <td valign="bottom" style="padding: 8px 12px 0 0;">
+                          <p style="margin: 0 0 3px 0; font-size: 9.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; color: #94a3b8;">Electronic Authorization</p>
+                          <p style="margin: 0; font-size: 11.5px; font-weight: 500; color: #334155;">Digitally signed &amp; verified • Ref ${receiptRef || 'ITR-WON'}</p>
+                          <p style="margin: 2px 0 0 0; font-size: 10px; color: #94a3b8;">Issued ${date || '-'} • WON Originals Finance</p>
+                        </td>
+                        <td align="right" valign="bottom" style="padding: 8px 0 0 12px; width: 200px;">
+                          <img src="${normalizedSignatories[0].signatureDataUrl}" alt="${normalizedSignatories[0].name} signature" style="max-height: 48px; max-width: 180px; display: block; margin-left: auto; margin-bottom: 4px;" />
+                          <div style="padding-top: 5px; border-top: 1px solid #94a3b8;">
+                            <div style="font-size: 11.5px; font-weight: 700; color: #0f172a;">${normalizedSignatories[0].name}</div>
+                            <div style="font-size: 10px; font-weight: 500; color: #64748b;">${normalizedSignatories[0].role}</div>
+                          </div>
+                        </td>`
+                          : normalizedSignatories
+                              .map(
+                                (sig) => `
+                        <td valign="bottom" style="padding: 8px 14px 0 0;">
+                          <img src="${sig.signatureDataUrl}" alt="${sig.name} signature" style="max-height: 46px; max-width: 160px; display: block; margin-bottom: 4px;" />
+                          <div style="padding-top: 5px; border-top: 1px solid #94a3b8;">
+                            <div style="font-size: 11px; font-weight: 700; color: #0f172a;">${sig.name}</div>
+                            <div style="font-size: 10px; font-weight: 500; color: #64748b;">${sig.role}</div>
+                          </div>
+                        </td>`
+                              )
+                              .join('')}
+                      </tr>
+                    </table>
+                  </td>
+                </tr>`
+                  : ''}
 
                 <tr>
                   <td style="padding: 18px 36px; background-color: #f8fafc; border-top: 1px solid #e2e8f0; text-align: center;">

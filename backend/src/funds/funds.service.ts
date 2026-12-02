@@ -69,6 +69,7 @@ export class FundsService {
     depositedById?: string;
     notes?: string;
     date?: string;
+    teamMembers?: { userId: string; name: string }[];
   }) {
     if (!data.amount || data.amount <= 0) {
       throw new BadRequestException('Deposit amount must be greater than zero');
@@ -83,6 +84,7 @@ export class FundsService {
       notes: data.notes?.trim() || '',
       date: data.date || new Date().toISOString().split('T')[0],
       receiptRef,
+      teamMembers: Array.isArray(data.teamMembers) ? data.teamMembers : [],
     });
 
     const fund = await this.getOrCreateFund();
@@ -109,6 +111,7 @@ export class FundsService {
     requestedById: string;
     userEid?: string;
     urgency?: string;
+    teamMembers?: { userId: string; name: string }[];
   }) {
     if (!data.amount || data.amount <= 0) {
       throw new BadRequestException('Requested amount must be greater than zero');
@@ -128,6 +131,7 @@ export class FundsService {
       urgency: data.urgency === 'URGENT' ? 'URGENT' : 'NORMAL',
       status: 'PENDING',
       receiptRef: this.generateUniqueTxnId('REQ'),
+      teamMembers: Array.isArray(data.teamMembers) ? data.teamMembers : [],
     });
   }
 
@@ -179,6 +183,7 @@ export class FundsService {
       approvedBy: data.disbursedBy,
       fundRequestId: req._id.toString(),
       investor: req.requestedBy,
+      teamMembers: Array.isArray(req.teamMembers) ? req.teamMembers : [],
     });
 
     req.status = 'DISBURSED';
@@ -211,6 +216,7 @@ export class FundsService {
     notes?: string;
     proofUrl?: string;
     approvedBy?: string;
+    teamMembers?: { userId: string; name: string }[];
   }) {
     if (!data.amount || data.amount <= 0) {
       throw new BadRequestException('Expense amount must be greater than zero');
@@ -237,6 +243,7 @@ export class FundsService {
       proofUrl: data.proofUrl?.trim() || '',
       approvedBy: data.approvedBy || '',
       investor: data.usedBy.trim(),
+      teamMembers: Array.isArray(data.teamMembers) ? data.teamMembers : [],
     });
 
     fund.totalBalance = Number(((fund.totalBalance || 0) - Number(data.amount)).toFixed(2));

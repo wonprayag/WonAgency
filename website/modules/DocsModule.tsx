@@ -32,7 +32,14 @@ import {
   Minimize2,
   Maximize2,
 } from "lucide-react";
-import { User, usersApi, noticesApi, API_BASE_URL } from "../services/api";
+import {
+  User,
+  usersApi,
+  noticesApi,
+  API_BASE_URL,
+  signatureConsentApi,
+  SignatureRequestRecord,
+} from "../services/api";
 
 export interface DocHighlight {
   id: string;
@@ -64,6 +71,11 @@ export interface CustomDocument {
   calloutLinkText: string;
   signoffGreeting: string;
   signoffTeam: string;
+  showSignature?: boolean;
+  signatureUserId?: string;
+  signatureTitle?: string;
+  signatureSubtitle?: string;
+  signatureAlign?: "left" | "right";
   footerCopyright: string;
   footerDisclaimer: string;
   layoutScale?: "auto" | "executive" | "standard" | "compact";
@@ -560,6 +572,14 @@ export const DocsModule: React.FC<DocsModuleProps> = ({ user }) => {
   );
   const [signoffGreeting, setSignoffGreeting] = useState("Best regards,");
   const [signoffTeam, setSignoffTeam] = useState("WON Operations Team");
+  const [showSignature, setShowSignature] = useState<boolean>(Boolean(user?.signatureDataUrl));
+  const [signatureUserId, setSignatureUserId] = useState<string>(user?.id || "");
+  const [signatureTitle, setSignatureTitle] = useState<string>(user?.name || "");
+  const [signatureSubtitle, setSignatureSubtitle] = useState<string>("Authorized Signatory");
+  const [signatureAlign, setSignatureAlign] = useState<"left" | "right">("left");
+  const [docSigRequests, setDocSigRequests] = useState<SignatureRequestRecord[]>([]);
+  const [requestingDocSig, setRequestingDocSig] = useState(false);
+  const [docSigNotice, setDocSigNotice] = useState<string | null>(null);
   const [footerCopyright, setFooterCopyright] = useState("© 2026 WON LLC");
   const [footerDisclaimer, setFooterDisclaimer] = useState(
     "Official agency announcement. Applies to all active studio participants."
@@ -588,6 +608,55 @@ export const DocsModule: React.FC<DocsModuleProps> = ({ user }) => {
   const [copySuccess, setCopySuccess] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [activeDocId, setActiveDocId] = useState<string | null>("doc-notice-1");
+
+  const docContextId = activeDocId || "doc-notice-1";
+
+  const refreshDocSigRequests = async () => {
+    const list = await signatureConsentApi.getByContext(docContextId);
+    setDocSigRequests(list);
+  };
+
+  useEffect(() => {
+    refreshDocSigRequests();
+  }, [docContextId]);
+
+  const getDocSigStatus = (targetId: string): "SELF" | "APPROVED" | "PENDING" | "DECLINED" | "NONE" => {
+    if (!targetId || targetId === user?.id) return "SELF";
+    const match = docSigRequests.find((r) => r.targetUserId === targetId);
+    if (!match) return "NONE";
+    return match.status;
+  };
+
+  const isDocSigAuthorized = (targetId: string) => {
+    const st = getDocSigStatus(targetId);
+    return st === "SELF" || st === "APPROVED";
+  };
+
+  const handleRequestDocSignature = async () => {
+    if (!user || !signatureUserId || signatureUserId === user.id) return;
+    setRequestingDocSig(true);
+    setDocSigNotice(null);
+    try {
+      const res = await signatureConsentApi.request({
+        requesterId: user.id,
+        requesterName: user.name,
+        targetUserId: signatureUserId,
+        contextType: "DOC",
+        contextId: docContextId,
+        contextTitle: docTitle || "Agency Document",
+      });
+      await refreshDocSigRequests();
+      setDocSigNotice(
+        res.emailSent
+          ? `Approval link emailed to ${res.request.targetName}.`
+          : `Request saved, but email delivery failed.`
+      );
+    } catch (err: any) {
+      setDocSigNotice(err?.message || "Failed to send signature request.");
+    } finally {
+      setRequestingDocSig(false);
+    }
+  };
 
   // Per-bullet new highlight/link input state
   const [newHlText, setNewHlText] = useState<Record<string, string>>({});
@@ -957,6 +1026,11 @@ export const DocsModule: React.FC<DocsModuleProps> = ({ user }) => {
       calloutLinkText,
       signoffGreeting,
       signoffTeam,
+      showSignature,
+      signatureUserId,
+      signatureTitle,
+      signatureSubtitle,
+      signatureAlign,
       footerCopyright,
       footerDisclaimer,
       updatedAt: new Date().toISOString(),
@@ -992,6 +1066,11 @@ export const DocsModule: React.FC<DocsModuleProps> = ({ user }) => {
     setCalloutLinkText(doc.calloutLinkText || "");
     setSignoffGreeting(doc.signoffGreeting || "Sincerely,");
     setSignoffTeam(doc.signoffTeam || "The WON Team");
+    setShowSignature(doc.showSignature ?? Boolean(user?.signatureDataUrl));
+    setSignatureUserId(doc.signatureUserId || user?.id || "");
+    setSignatureTitle(doc.signatureTitle ?? user?.name ?? "");
+    setSignatureSubtitle(doc.signatureSubtitle ?? "Authorized Signatory");
+    setSignatureAlign(doc.signatureAlign || "left");
     setFooterCopyright(doc.footerCopyright || "© 2026 WON LLC");
     setFooterDisclaimer(doc.footerDisclaimer || "");
     setShowLibrary(false);
@@ -1112,6 +1191,16 @@ ${footerDisclaimer || "Official agency notice. Compliance required."}
           calloutLinkText,
           signoffGreeting,
           signoffTeam,
+          signatureUrl:
+            showSignature && isDocSigAuthorized(signatureUserId)
+              ? (teamMembers.find((m) => m.id === signatureUserId)?.signatureDataUrl ||
+                  (signatureUserId === user?.id ? user?.signatureDataUrl : "") ||
+                  user?.signatureDataUrl ||
+                  "")
+              : "",
+          signatureTitle: showSignature ? signatureTitle : "",
+          signatureSubtitle: showSignature ? signatureSubtitle : "",
+          signatureAlign,
           footerCopyright,
           footerDisclaimer,
         });
@@ -1149,6 +1238,11 @@ ${footerDisclaimer || "Official agency notice. Compliance required."}
           calloutLinkText,
           signoffGreeting,
           signoffTeam,
+          showSignature,
+          signatureUserId,
+          signatureTitle,
+          signatureSubtitle,
+          signatureAlign,
           footerCopyright,
           footerDisclaimer,
           showTopLogo,
@@ -2769,6 +2863,160 @@ ${footerDisclaimer || "Official agency notice. Compliance required."}
                     </div>
                   </div>
 
+                  {/* DIGITAL SIGNATURE & SIGNATORY TEXT */}
+                  <div className="pt-2 border-t border-slate-100 space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={showSignature}
+                          onChange={(e) => setShowSignature(e.target.checked)}
+                          className="rounded border-slate-300 text-[#087FC4]"
+                        />
+                        <span>Attach Digital Signature</span>
+                      </label>
+
+                      {showSignature && (
+                        <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-[10px] font-semibold">
+                          <button
+                            type="button"
+                            onClick={() => setSignatureAlign("left")}
+                            className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                              signatureAlign === "left"
+                                ? "bg-white text-[#087FC4] shadow-2xs"
+                                : "text-slate-500 hover:text-slate-700"
+                            }`}
+                          >
+                            Left
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSignatureAlign("right")}
+                            className={`px-2.5 py-1 rounded-md cursor-pointer transition-colors ${
+                              signatureAlign === "right"
+                                ? "bg-white text-[#087FC4] shadow-2xs"
+                                : "text-slate-500 hover:text-slate-700"
+                            }`}
+                          >
+                            Right
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {showSignature && (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                        <div>
+                          <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
+                            SIGNATORY
+                          </label>
+                          <select
+                            value={signatureUserId}
+                            onChange={(e) => {
+                              const nextId = e.target.value;
+                              setSignatureUserId(nextId);
+                              const match =
+                                teamMembers.find((m) => m.id === nextId) ||
+                                (user?.id === nextId ? user : undefined);
+                              if (match) setSignatureTitle(match.name);
+                            }}
+                            className="w-full text-xs py-2 px-2.5 bg-slate-50/80 border border-slate-200 rounded-xl text-slate-800 focus:bg-white focus:border-[#087FC4] outline-none"
+                          >
+                            {user && (
+                              <option value={user.id}>
+                                {user.name} {user.signatureDataUrl ? "✓" : "(No sig)"}
+                              </option>
+                            )}
+                            {teamMembers
+                              .filter((m) => m.id !== user?.id)
+                              .map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.name} {m.signatureDataUrl ? "✓" : "(No sig)"}
+                                </option>
+                              ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
+                            SIGNER NAME / TEXT
+                          </label>
+                          <input
+                            type="text"
+                            value={signatureTitle}
+                            onChange={(e) => setSignatureTitle(e.target.value)}
+                            placeholder="e.g. Prayag Kaushik"
+                            className="w-full text-xs py-2 px-3 bg-slate-50/80 border border-slate-200 rounded-xl text-slate-800 focus:bg-white focus:border-[#087FC4] outline-none"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="text-[10px] font-bold text-slate-500 uppercase tracking-wider block mb-1">
+                            DESIGNATION / NOTE
+                          </label>
+                          <input
+                            type="text"
+                            value={signatureSubtitle}
+                            onChange={(e) => setSignatureSubtitle(e.target.value)}
+                            placeholder="e.g. Authorized Signatory"
+                            className="w-full text-xs py-2 px-3 bg-slate-50/80 border border-slate-200 rounded-xl text-slate-800 focus:bg-white focus:border-[#087FC4] outline-none"
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {showSignature && signatureUserId && signatureUserId !== user?.id && (() => {
+                      const status = getDocSigStatus(signatureUserId);
+                      if (status === "APPROVED") {
+                        return (
+                          <div className="flex items-center justify-between text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
+                            <span className="font-semibold">✓ Signature approved via email consent.</span>
+                          </div>
+                        );
+                      }
+                      const targetMember = teamMembers.find((m) => m.id === signatureUserId);
+                      return (
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 text-amber-900">
+                          <div>
+                            <span className="font-semibold">
+                              {status === "PENDING"
+                                ? `Waiting for ${targetMember?.name || "member"} to approve via email.`
+                                : status === "DECLINED"
+                                ? `${targetMember?.name || "Member"} declined this signature request.`
+                                : `Approval required to use ${targetMember?.name || "member"}'s signature.`}
+                            </span>
+                            {docSigNotice && (
+                              <p className="text-[10px] text-amber-700 mt-0.5">{docSigNotice}</p>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            {status === "PENDING" && (
+                              <button
+                                type="button"
+                                onClick={refreshDocSigRequests}
+                                className="px-2.5 py-1 rounded-lg bg-white border border-amber-300 text-amber-800 font-semibold cursor-pointer hover:bg-amber-100"
+                              >
+                                Refresh
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              disabled={requestingDocSig || !targetMember?.signatureDataUrl}
+                              onClick={handleRequestDocSignature}
+                              className="px-3 py-1 rounded-lg bg-[#087FC4] hover:bg-[#0868AE] disabled:bg-slate-300 text-white font-semibold cursor-pointer"
+                            >
+                              {requestingDocSig
+                                ? "Sending..."
+                                : status === "PENDING"
+                                ? "Resend Email"
+                                : "Request Approval"}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })()}
+                  </div>
+
                   {/* FOOTER CONTROLS */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                     <div>
@@ -3013,6 +3261,53 @@ ${footerDisclaimer || "Official agency notice. Compliance required."}
                     <p className="text-[#202124] font-semibold">
                       {signoffTeam}
                     </p>
+
+                    {showSignature && (() => {
+                      const sigOwner =
+                        teamMembers.find((m) => m.id === signatureUserId) ||
+                        (user?.id === signatureUserId ? user : undefined) ||
+                        user;
+                      const authorized = isDocSigAuthorized(sigOwner?.id || signatureUserId);
+                      const sigImg = authorized ? (sigOwner?.signatureDataUrl || "") : "";
+                      if (!sigImg && !signatureTitle.trim() && !signatureSubtitle.trim()) return null;
+                      return (
+                        <div
+                          className={`pt-4 flex ${
+                            signatureAlign === "right" ? "justify-end" : "justify-start"
+                          }`}
+                        >
+                          <div
+                            className={`inline-block min-w-[190px] ${
+                              signatureAlign === "right" ? "text-right" : "text-left"
+                            }`}
+                          >
+                            {sigImg && (
+                              <img
+                                src={sigImg}
+                                alt={signatureTitle || "Signature"}
+                                className={`max-h-14 max-w-[200px] object-contain object-bottom mb-1 ${
+                                  signatureAlign === "right" ? "ml-auto" : ""
+                                }`}
+                              />
+                            )}
+                            {(signatureTitle.trim() || signatureSubtitle.trim()) && (
+                              <div className="pt-1.5 border-t border-slate-400">
+                                {signatureTitle.trim() && (
+                                  <p className="text-[12.5px] font-semibold text-[#202124] leading-tight">
+                                    {signatureTitle}
+                                  </p>
+                                )}
+                                {signatureSubtitle.trim() && (
+                                  <p className="text-[11px] text-[#5f6368] mt-0.5">
+                                    {signatureSubtitle}
+                                  </p>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
 

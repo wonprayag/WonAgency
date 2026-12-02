@@ -8,7 +8,10 @@ import {
 } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
-import { UserEntity } from '../database/schemas/index.js';
+import {
+  UserEntity,
+  SignatureRequestEntity,
+} from '../database/schemas/index.js';
 import { JwtService } from '@nestjs/jwt';
 import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
@@ -28,6 +31,8 @@ const ALL_MODULES = [
 export class AuthService implements OnModuleInit {
   constructor(
     @InjectModel(UserEntity.name) private userModel: Model<UserEntity>,
+    @InjectModel(SignatureRequestEntity.name)
+    private sigRequestModel: Model<SignatureRequestEntity>,
     private jwtService: JwtService,
     private emailService: EmailService,
   ) {}
@@ -137,6 +142,7 @@ export class AuthService implements OnModuleInit {
         bio: user.bio || '',
         allowedModules: modules,
         socialLinks: user.socialLinks || [],
+        signatureDataUrl: user.signatureDataUrl || '',
       },
     };
   }
@@ -332,6 +338,7 @@ export class AuthService implements OnModuleInit {
       department: u.department,
       bio: u.bio || '',
       socialLinks: u.socialLinks || [],
+      signatureDataUrl: u.signatureDataUrl || '',
       allowedModules:
         u.allowedModules && u.allowedModules.length > 0
           ? u.allowedModules
@@ -467,7 +474,7 @@ export class AuthService implements OnModuleInit {
    */
   async updateProfile(
     idOrEmail: string,
-    data: { name?: string; bio?: string; department?: string; socialLinks?: { label: string; url: string }[] },
+    data: { name?: string; bio?: string; department?: string; socialLinks?: { label: string; url: string }[]; signatureDataUrl?: string },
   ) {
     if (!idOrEmail) {
       throw new BadRequestException('User ID or email is required');
@@ -496,6 +503,16 @@ export class AuthService implements OnModuleInit {
         }));
       user.markModified('socialLinks');
     }
+    if (data.signatureDataUrl !== undefined) {
+      const sig = (data.signatureDataUrl || '').trim();
+      if (sig && !sig.startsWith('data:image/')) {
+        throw new BadRequestException('Signature must be a valid image data URL');
+      }
+      if (sig.length > 500_000) {
+        throw new BadRequestException('Signature image is too large (max ~350KB)');
+      }
+      user.signatureDataUrl = sig;
+    }
 
     await user.save();
 
@@ -511,6 +528,157 @@ export class AuthService implements OnModuleInit {
       bio: user.bio || '',
       allowedModules: user.allowedModules,
       socialLinks: user.socialLinks || [],
+      signatureDataUrl: user.signatureDataUrl || '',
+    };
+  }
+
+  async createSignatureRequest(data: {
+    requesterId: string;
+    requesterName: string;
+    targetUserId: string;
+    contextType: 'DOC' | 'FUND';
+    contextId: string;
+    contextTitle: string;
+  }) {
+    if (!data.targetUserId || !data.contextId) {
+      throw new BadRequestException('Target member and context ID are required');
+    }
+    const targetUser = await this.userModel.findById(data.targetUserId);
+    if (!targetUser) {
+      throw new NotFoundException('Target member not found');
+    }
+    if (!targetUser.signatureDataUrl) {
+      throw new BadRequestException(`${targetUser.name} has not uploaded a digital signature yet.`);
+    }
+
+    const rawToken = crypto.randomBytes(24).toString('hex');
+    const tokenHash = this.hashResetToken(rawToken);
+    const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000);
+
+    // Replace any existing pending request for the same context + target user
+    await this.sigRequestModel.deleteMany({
+      targetUserId: targetUser._id.toString(),
+      contextId: data.contextId,
+      status: 'PENDING',
+    });
+
+    const reqDoc = await this.sigRequestModel.create({
+      requesterId: data.requesterId,
+      requesterName: data.requesterName || 'Agency Member',
+      targetUserId: targetUser._id.toString(),
+      targetEmail: targetUser.email,
+      targetName: targetUser.name,
+      contextType: data.contextType || 'DOC',
+      contextId: data.contextId,
+      contextTitle: data.contextTitle || 'Agency Document',
+      tokenHash,
+      status: 'PENDING',
+      expiresAt,
+    });
+
+    const mailRes = await this.emailService.sendSignatureConsentEmail(
+      targetUser.email,
+      targetUser.name,
+      data.requesterName || 'Agency Member',
+      data.contextTitle || 'Agency Document',
+      data.contextType || 'DOC',
+      rawToken,
+    );
+
+    return {
+      ok: true,
+      emailSent: mailRes.success,
+      request: {
+        id: reqDoc._id.toString(),
+        targetUserId: reqDoc.targetUserId,
+        targetName: reqDoc.targetName,
+        contextId: reqDoc.contextId,
+        status: reqDoc.status,
+      },
+    };
+  }
+
+  async getSignatureRequestsForContext(contextId: string) {
+    if (!contextId) return [];
+    const list = await this.sigRequestModel
+      .find({ contextId })
+      .sort({ createdAt: -1 })
+      .exec();
+    return list.map((r) => ({
+      id: r._id.toString(),
+      requesterId: r.requesterId,
+      requesterName: r.requesterName,
+      targetUserId: r.targetUserId,
+      targetName: r.targetName,
+      contextType: r.contextType,
+      contextId: r.contextId,
+      contextTitle: r.contextTitle,
+      status: r.status,
+      respondedAt: r.respondedAt,
+    }));
+  }
+
+  async getSignatureConsentDetails(rawToken: string) {
+    const clean = (rawToken || '').trim();
+    if (!clean) {
+      return { valid: false, message: 'Missing signature consent token.' };
+    }
+    const tokenHash = this.hashResetToken(clean);
+    const reqDoc = await this.sigRequestModel.findOne({ tokenHash });
+    if (!reqDoc) {
+      return { valid: false, message: 'This signature approval link is invalid.' };
+    }
+    if (reqDoc.status !== 'PENDING') {
+      return {
+        valid: false,
+        alreadyResponded: true,
+        status: reqDoc.status,
+        message: `You have already ${reqDoc.status.toLowerCase()} this signature request.`,
+      };
+    }
+    if (reqDoc.expiresAt.getTime() < Date.now()) {
+      return { valid: false, message: 'This signature approval link has expired.' };
+    }
+    return {
+      valid: true,
+      requesterName: reqDoc.requesterName,
+      targetName: reqDoc.targetName,
+      contextType: reqDoc.contextType,
+      contextTitle: reqDoc.contextTitle,
+      status: reqDoc.status,
+    };
+  }
+
+  async respondSignatureConsent(rawToken: string, decision: 'APPROVED' | 'DECLINED') {
+    const clean = (rawToken || '').trim();
+    if (!clean || !['APPROVED', 'DECLINED'].includes(decision)) {
+      throw new BadRequestException('Invalid token or decision');
+    }
+    const tokenHash = this.hashResetToken(clean);
+    const updated = await this.sigRequestModel.findOneAndUpdate(
+      {
+        tokenHash,
+        status: 'PENDING',
+        expiresAt: { $gt: new Date() },
+      },
+      {
+        $set: {
+          status: decision,
+          respondedAt: new Date(),
+        },
+      },
+      { new: true },
+    );
+    if (!updated) {
+      throw new BadRequestException('This signature link is expired or has already been used.');
+    }
+    return {
+      ok: true,
+      status: updated.status,
+      message:
+        decision === 'APPROVED'
+          ? `Approved! Your signature can now be attached to "${updated.contextTitle}".`
+          : `Declined. Your signature will not be attached to "${updated.contextTitle}".`,
     };
   }
 }

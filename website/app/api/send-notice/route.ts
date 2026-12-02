@@ -21,6 +21,10 @@ export async function POST(request: Request) {
       calloutLinkText,
       signoffGreeting = 'Best regards,',
       signoffTeam = 'WON Operations Team',
+      signatureUrl = '',
+      signatureTitle = '',
+      signatureSubtitle = '',
+      signatureAlign = 'left',
       footerCopyright = '© 2026 WON LLC',
       footerDisclaimer = 'Official agency directive. Compliance is mandatory for all active workspace participants.',
     } = payload;
@@ -90,6 +94,19 @@ export async function POST(request: Request) {
                       <p style="margin: 0;">${signoffGreeting}</p>
                       <p style="margin: 4px 0 0 0; font-weight: 700; color: #09090b;">${signoffTeam}</p>
                     </div>
+
+                    ${signatureUrl && typeof signatureUrl === 'string' && signatureUrl.startsWith('data:image/')
+                      ? `
+                    <div style="margin-top: 20px; text-align: ${signatureAlign === 'right' ? 'right' : 'left'};">
+                      <img src="${signatureUrl}" alt="${signatureTitle || 'Signature'}" style="max-height: 52px; max-width: 190px; display: inline-block; margin-bottom: 4px;" />
+                      ${(signatureTitle || signatureSubtitle)
+                        ? `<div style="display: inline-block; min-width: 180px; border-top: 1px solid #94a3b8; padding-top: 5px; text-align: ${signatureAlign === 'right' ? 'right' : 'left'};">
+                            ${signatureTitle ? `<div style="font-size: 12.5px; font-weight: 700; color: #09090b;">${signatureTitle}</div>` : ''}
+                            ${signatureSubtitle ? `<div style="font-size: 11px; color: #64748b;">${signatureSubtitle}</div>` : ''}
+                          </div>`
+                        : ''}
+                    </div>`
+                      : ''}
 
                     <div style="margin-top: 36px; padding-top: 20px; border-top: 1px solid #f1f5f9; text-align: center;">
                       <p style="margin: 0 0 4px 0; font-size: 12px; font-weight: 600; color: #64748b;">${footerCopyright} • Agency Operations</p>

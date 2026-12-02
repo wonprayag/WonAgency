@@ -27,7 +27,8 @@ import {
   ProjectRecord,
   FundSummary,
   NoticeRecord,
-  TimetableEntry
+  TimetableEntry,
+  MemberRecord
 } from "../services/api";
 import { ModuleKey } from "../components/Sidebar";
 import { getTodaySchedule } from "../utils/schedule";
@@ -42,6 +43,7 @@ interface DashboardModuleProps {
   notices: NoticeRecord[];
   timetables: TimetableEntry[];
   subjects?: import("../services/api").SubjectRecord[];
+  members?: MemberRecord[];
 }
 
 export const DashboardModule: React.FC<DashboardModuleProps> = ({
@@ -54,6 +56,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   notices,
   timetables,
   subjects,
+  members = [],
 }) => {
   const [currentTime, setCurrentTime] = useState(new Date());
 
@@ -103,14 +106,12 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   const totalInflow = funds.totalInflow ?? 0;
   const totalDisbursed = funds.totalDisbursed ?? 0;
 
-  const attendancePercent =
-    attendanceList.length > 0
-      ? Math.round(
-          (attendanceList.filter((a) => a.status === "PRESENT").length /
-            attendanceList.length) *
-            100
-        )
-      : 100;
+  const departmentCount = useMemo(() => {
+    const depts = new Set(
+      members.map((m) => (m.department || "").trim()).filter(Boolean)
+    );
+    return depts.size;
+  }, [members]);
 
   return (
     <div className="space-y-8 pb-12">
@@ -232,30 +233,32 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
           </div>
         </div>
 
-        {/* Attendance Score Metric */}
+        {/* Agency Members Metric */}
         <div className="bg-white/90 backdrop-blur-xs rounded-3xl border border-[#E5F2FF] p-6 shadow-xs flex flex-col justify-between">
           <div>
             <span className="text-[10px] font-bold uppercase tracking-wider text-[#647895] block">
-              Attendance Standing
+              Agency Members
             </span>
             <div className="mt-2 flex items-baseline gap-1.5">
               <span className="font-serif-fraunces text-3xl text-[#101C34] leading-none">
-                {attendancePercent}%
+                {members.length}
               </span>
-              <span className={`text-xs font-semibold ${attendancePercent >= 75 ? "text-emerald-600" : "text-amber-600"}`}>
-                {attendanceList.length === 0 ? "Baseline" : attendancePercent >= 75 ? "Compliant" : "Attention"}
+              <span className="text-xs font-semibold text-[#087FC4]">
+                Active
               </span>
             </div>
             <p className="text-[11px] text-[#647895] mt-2">
-              {attendanceList.length === 0 ? "No recorded attendance sessions yet" : `${attendanceList.length} session(s) tracked`}
+              {departmentCount > 0
+                ? `Across ${departmentCount} ${departmentCount === 1 ? "department" : "departments"}`
+                : "Synced from agency directory"}
             </p>
           </div>
           <div className="pt-4">
             <button
-              onClick={() => onNavigate("attendance")}
+              onClick={() => onNavigate("members")}
               className="text-xs font-semibold text-[#087FC4] hover:text-[#0868AE] flex items-center gap-1 transition-colors"
             >
-              <span>Check Sessions</span>
+              <span>Open Directory</span>
               <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>

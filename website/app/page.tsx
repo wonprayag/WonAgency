@@ -129,6 +129,7 @@ export default function HomePage() {
             department: fresh.department,
             bio: fresh.bio,
             socialLinks: fresh.socialLinks ?? prev.socialLinks ?? [],
+            signatureDataUrl: fresh.signatureDataUrl ?? prev.signatureDataUrl ?? "",
           };
           try {
             localStorage.setItem("won_user", JSON.stringify(updated));
@@ -143,50 +144,54 @@ export default function HomePage() {
       setSubjects(dbSubjects);
     });
 
+    const warnFetch = (err: unknown) => {
+      console.warn("Background fetch skipped:", err instanceof Error ? err.message : err);
+    };
+
     // 3. Fetch real projects from MongoDB
     projectsApi.getAll().then((dbProjects) => {
       if (dbProjects) setProjects(dbProjects);
-    }).catch(console.error);
+    }).catch(warnFetch);
 
     // 4. Fetch real contributor applications from MongoDB
     contributorsApi.getAll().then((dbApps) => {
       if (dbApps) setApplications(dbApps);
-    }).catch(console.error);
+    }).catch(warnFetch);
 
     // 5. Fetch real documents from MongoDB
     documentsApi.getAll().then((dbDocs) => {
       if (dbDocs) setDocuments(dbDocs);
-    }).catch(console.error);
+    }).catch(warnFetch);
 
     // 6. Fetch real certificates from MongoDB
     certificatesApi.getAll().then((dbCerts) => {
       if (dbCerts) setCertificates(dbCerts);
-    }).catch(console.error);
+    }).catch(warnFetch);
 
     // 7. Fetch real polls from MongoDB
     votingApi.getPolls().then((dbPolls) => {
       if (dbPolls) setPolls(dbPolls);
-    }).catch(console.error);
+    }).catch(warnFetch);
 
     // 8. Fetch real feedback forms from MongoDB
     votingApi.getFeedbackForms().then((dbForms) => {
       if (dbForms) setFeedbackList(dbForms);
-    }).catch(console.error);
+    }).catch(warnFetch);
 
     // 9. Fetch real proposals / ideations from MongoDB
     ideationsApi.getAll().then((dbIdeas) => {
       if (dbIdeas) setIdeations(dbIdeas);
-    }).catch(console.error);
+    }).catch(warnFetch);
 
     // 10. Fetch real attendance check-ins from MongoDB
     attendanceApi.getAll().then((dbAttendance) => {
       if (dbAttendance) setAttendanceList(dbAttendance);
-    }).catch(console.error);
+    }).catch(warnFetch);
 
     // 11. Fetch real funds summary from MongoDB
     fundsApi.getSummary().then((summary) => {
       if (summary && summary.fund) setFunds(summary.fund);
-    }).catch(console.error);
+    }).catch(warnFetch);
   }, []);
 
   // Check login state on mount
@@ -309,6 +314,7 @@ export default function HomePage() {
                 user={currentUser}
                 onNavigate={setActiveModule}
                 attendanceList={attendanceList}
+                members={members}
                 onMarkAttendance={async (status, subjectName) => {
                   if (!subjectName || !currentUser) return;
                   const today = new Date().toISOString().split("T")[0];

@@ -1148,6 +1148,23 @@ export const ProjectsModule: React.FC<ProjectsModuleProps> = ({
                     </p>
                   </div>
 
+                  {/* Authorized Signature (Unboxed) */}
+                  {user.signatureDataUrl && (
+                    <div className="relative z-10 flex justify-end pt-2">
+                      <div className="text-right min-w-[170px]">
+                        <img
+                          src={user.signatureDataUrl}
+                          alt={`${user.name} signature`}
+                          className="max-h-12 max-w-[170px] object-contain object-bottom ml-auto mb-1"
+                        />
+                        <div className="pt-1 border-t border-slate-400">
+                          <p className="text-[11px] font-bold text-[#101C34] leading-tight">{user.name}</p>
+                          <p className="text-[9.5px] text-[#647895]">Authorized Signatory</p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Footer with QR */}
                   <div className="relative z-10 flex items-center justify-between pt-3 border-t border-[#E0EEFC] text-xs">
                     <div>

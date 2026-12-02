@@ -34,6 +34,7 @@ export class FundsController {
       depositedById?: string;
       notes?: string;
       date?: string;
+      teamMembers?: { userId: string; name: string }[];
     },
   ) {
     return this.fundsService.recordDeposit(body);
@@ -57,6 +58,7 @@ export class FundsController {
       requestedById: string;
       userEid?: string;
       urgency?: string;
+      teamMembers?: { userId: string; name: string }[];
     },
   ) {
     return this.fundsService.createFundRequest(body);
@@ -103,6 +105,7 @@ export class FundsController {
       notes?: string;
       proofUrl?: string;
       approvedBy?: string;
+      teamMembers?: { userId: string; name: string }[];
     },
   ) {
     return this.fundsService.createExpenseReceipt(body);

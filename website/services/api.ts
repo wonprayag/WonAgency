@@ -13,6 +13,7 @@ export interface User {
   bio?: string;
   allowedModules?: string[];
   socialLinks?: { label: string; url: string }[];
+  signatureDataUrl?: string;
 }
 
 export interface EnrolledMember {
@@ -76,7 +77,7 @@ export const subjectsApi = {
         _id: s._id || s.id,
       }));
     } catch (e) {
-      console.error("Failed to fetch subjects:", e);
+      console.warn("Failed to fetch subjects:", e instanceof Error ? e.message : e);
       return [];
     }
   },
@@ -161,7 +162,7 @@ export const usersApi = {
         _id: u._id || u.id,
       }));
     } catch (e) {
-      console.error("Failed to fetch users from database:", e);
+      console.warn("Failed to fetch users from database:", e instanceof Error ? e.message : e);
       return [];
     }
   },
@@ -221,7 +222,7 @@ export const usersApi = {
 
   async updateProfile(
     userId: string,
-    data: { name?: string; bio?: string; department?: string; socialLinks?: { label: string; url: string }[] }
+    data: { name?: string; bio?: string; department?: string; socialLinks?: { label: string; url: string }[]; signatureDataUrl?: string }
   ): Promise<User> {
     const res = await fetch(`${API_BASE_URL}/auth/profile/${encodeURIComponent(userId)}`, {
       method: "PUT",
@@ -237,6 +238,81 @@ export const usersApi = {
       id: result.id || result._id,
       _id: result._id || result.id,
     };
+  },
+};
+
+export interface SignatureRequestRecord {
+  id: string;
+  requesterId: string;
+  requesterName: string;
+  targetUserId: string;
+  targetName: string;
+  contextType: "DOC" | "FUND";
+  contextId: string;
+  contextTitle: string;
+  status: "PENDING" | "APPROVED" | "DECLINED";
+  respondedAt?: string | null;
+}
+
+export const signatureConsentApi = {
+  async request(data: {
+    requesterId: string;
+    requesterName: string;
+    targetUserId: string;
+    contextType: "DOC" | "FUND";
+    contextId: string;
+    contextTitle: string;
+  }): Promise<{ ok: boolean; emailSent: boolean; request: SignatureRequestRecord }> {
+    const res = await fetch(`${API_BASE_URL}/auth/signature-requests`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.message || "Failed to send signature request");
+    return json;
+  },
+
+  async getByContext(contextId: string): Promise<SignatureRequestRecord[]> {
+    try {
+      const res = await fetch(
+        `${API_BASE_URL}/auth/signature-requests?contextId=${encodeURIComponent(contextId)}`
+      );
+      if (!res.ok) return [];
+      return await res.json();
+    } catch {
+      return [];
+    }
+  },
+
+  async getConsent(token: string): Promise<{
+    valid: boolean;
+    alreadyResponded?: boolean;
+    status?: string;
+    message?: string;
+    requesterName?: string;
+    targetName?: string;
+    contextType?: string;
+    contextTitle?: string;
+  }> {
+    const res = await fetch(
+      `${API_BASE_URL}/auth/signature-consent?token=${encodeURIComponent(token)}`
+    );
+    return res.json();
+  },
+
+  async respond(
+    token: string,
+    decision: "APPROVED" | "DECLINED"
+  ): Promise<{ ok: boolean; status: string; message: string }> {
+    const res = await fetch(`${API_BASE_URL}/auth/signature-consent`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token, decision }),
+    });
+    const json = await res.json();
+    if (!res.ok) throw new Error(json.message || "Failed to submit decision");
+    return json;
   },
 };
 
@@ -336,7 +412,7 @@ export const noticesApi = {
       const list = await res.json();
       return list.map((n: any) => ({ ...n, id: n.id || n._id, _id: n._id || n.id }));
     } catch (e) {
-      console.error("Failed to fetch notices:", e);
+      console.warn("Failed to fetch notices:", e instanceof Error ? e.message : e);
       return [];
     }
   },
@@ -370,6 +446,10 @@ export const noticesApi = {
     calloutLinkText?: string;
     signoffGreeting?: string;
     signoffTeam?: string;
+    signatureUrl?: string;
+    signatureTitle?: string;
+    signatureSubtitle?: string;
+    signatureAlign?: "left" | "right";
     footerCopyright?: string;
     footerDisclaimer?: string;
   }): Promise<{ success: boolean; emailId?: string; count?: number; error?: string }> {
@@ -675,6 +755,7 @@ export interface FundInflow {
   date: string;
   notes?: string;
   receiptRef: string;
+  teamMembers?: { userId: string; name: string }[];
   createdAt?: string;
 }
 
@@ -694,6 +775,7 @@ export interface FundRequest {
   reviewNotes?: string;
   disbursedDate?: string;
   receiptRef?: string;
+  teamMembers?: { userId: string; name: string }[];
   createdAt?: string;
 }
 
@@ -712,6 +794,7 @@ export interface ExpenseReceipt {
   proofUrl?: string;
   approvedBy?: string;
   fundRequestId?: string;
+  teamMembers?: { userId: string; name: string }[];
   createdAt?: string;
 }
 
@@ -810,9 +893,14 @@ export const teamsApi = {
 
 export const projectsApi = {
   getAll: async (): Promise<ProjectRecord[]> => {
-    const res = await fetch(`${API_BASE_URL}/projects`);
-    if (!res.ok) throw new Error("Failed to fetch projects");
-    return res.json();
+    try {
+      const res = await fetch(`${API_BASE_URL}/projects`);
+      if (!res.ok) return [];
+      return res.json();
+    } catch (e) {
+      console.warn("Failed to fetch projects:", e instanceof Error ? e.message : e);
+      return [];
+    }
   },
   create: async (data: Partial<ProjectRecord>): Promise<ProjectRecord> => {
     const res = await fetch(`${API_BASE_URL}/projects`, {
@@ -852,9 +940,14 @@ export const projectsApi = {
 
 export const contributorsApi = {
   getAll: async (): Promise<ContributorApplication[]> => {
-    const res = await fetch(`${API_BASE_URL}/contributors/all`);
-    if (!res.ok) throw new Error("Failed to fetch applications");
-    return res.json();
+    try {
+      const res = await fetch(`${API_BASE_URL}/contributors/all`);
+      if (!res.ok) return [];
+      return res.json();
+    } catch (e) {
+      console.warn("Failed to fetch applications:", e instanceof Error ? e.message : e);
+      return [];
+    }
   },
   apply: async (data: {
     projectId: string;
@@ -1107,7 +1200,7 @@ export const ideationsApi = {
         createdAt: d.createdAt || d.createdAtDate,
       }));
     } catch (e) {
-      console.error("Failed to fetch suggestions:", e);
+      console.warn("Failed to fetch suggestions:", e instanceof Error ? e.message : e);
       return [];
     }
   },
@@ -1117,7 +1210,7 @@ export const ideationsApi = {
       if (!res.ok) return [];
       return await res.json();
     } catch (e) {
-      console.error("Failed to fetch proposal categories:", e);
+      console.warn("Failed to fetch proposal categories:", e instanceof Error ? e.message : e);
       return [];
     }
   },
@@ -1465,6 +1558,7 @@ export const fundsApi = {
     depositedById?: string;
     notes?: string;
     date?: string;
+    teamMembers?: { userId: string; name: string }[];
   }): Promise<{ inflow: FundInflow; fund: FundSummary }> => {
     const res = await fetch(`${API_BASE_URL}/funds/deposit`, {
       method: "POST",
@@ -1495,6 +1589,7 @@ export const fundsApi = {
     requestedById: string;
     userEid?: string;
     urgency?: string;
+    teamMembers?: { userId: string; name: string }[];
   }): Promise<FundRequest> => {
     const res = await fetch(`${API_BASE_URL}/funds/requests`, {
       method: "POST",
@@ -1560,6 +1655,7 @@ export const fundsApi = {
     notes?: string;
     proofUrl?: string;
     approvedBy?: string;
+    teamMembers?: { userId: string; name: string }[];
   }): Promise<{ receipt: ExpenseReceipt; fund: FundSummary }> => {
     const res = await fetch(`${API_BASE_URL}/funds/expenses`, {
       method: "POST",
@@ -1596,7 +1692,7 @@ export const sparkApi = {
           : "",
       }));
     } catch (e) {
-      console.error("Failed to fetch spark history:", e);
+      console.warn("Failed to fetch spark history:", e instanceof Error ? e.message : e);
       return [];
     }
   },

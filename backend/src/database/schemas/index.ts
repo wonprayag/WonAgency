@@ -37,6 +37,9 @@ export class UserEntity extends Document {
   @Prop({ type: [Object], default: [] })
   socialLinks: { label: string; url: string }[];
 
+  @Prop({ type: String, default: '' })
+  signatureDataUrl?: string;
+
   @Prop({ type: String, default: null })
   resetTokenHash?: string | null;
 
@@ -672,6 +675,9 @@ export class ReceiptEntity extends Document {
 
   @Prop({ default: '' })
   investor: string;
+
+  @Prop({ type: [Object], default: [] })
+  teamMembers?: { userId: string; name: string }[];
 }
 export const ReceiptSchema = SchemaFactory.createForClass(ReceiptEntity);
 
@@ -698,6 +704,9 @@ export class FundInflowEntity extends Document {
 
   @Prop({ required: true, unique: true })
   receiptRef: string;
+
+  @Prop({ type: [Object], default: [] })
+  teamMembers?: { userId: string; name: string }[];
 }
 export const FundInflowSchema = SchemaFactory.createForClass(FundInflowEntity);
 
@@ -742,8 +751,52 @@ export class FundRequestEntity extends Document {
 
   @Prop({ default: '' })
   receiptRef: string;
+
+  @Prop({ type: [Object], default: [] })
+  teamMembers?: { userId: string; name: string }[];
 }
 export const FundRequestSchema = SchemaFactory.createForClass(FundRequestEntity);
+
+// 19d. signature consent requests (email approval before attaching another member's signature)
+@Schema({ timestamps: true })
+export class SignatureRequestEntity extends Document {
+  @Prop({ required: true })
+  requesterId: string;
+
+  @Prop({ required: true })
+  requesterName: string;
+
+  @Prop({ required: true })
+  targetUserId: string;
+
+  @Prop({ required: true })
+  targetEmail: string;
+
+  @Prop({ required: true })
+  targetName: string;
+
+  @Prop({ required: true })
+  contextType: string;
+
+  @Prop({ required: true })
+  contextId: string;
+
+  @Prop({ required: true })
+  contextTitle: string;
+
+  @Prop({ required: true, unique: true })
+  tokenHash: string;
+
+  @Prop({ required: true, default: 'PENDING', enum: ['PENDING', 'APPROVED', 'DECLINED'] })
+  status: string;
+
+  @Prop({ required: true })
+  expiresAt: Date;
+
+  @Prop({ type: Date, default: null })
+  respondedAt?: Date | null;
+}
+export const SignatureRequestSchema = SchemaFactory.createForClass(SignatureRequestEntity);
 
 // 20. teams
 @Schema({ timestamps: true })
