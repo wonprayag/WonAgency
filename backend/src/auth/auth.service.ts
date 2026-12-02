@@ -11,6 +11,7 @@ import { Model, Types } from 'mongoose';
 import { UserEntity } from '../database/schemas/index.js';
 import { JwtService } from '@nestjs/jwt';
 import bcrypt from 'bcryptjs';
+import crypto from 'crypto';
 import { EmailService } from '../mail/email.service.js';
 
 const ALL_MODULES = [
@@ -25,8 +26,6 @@ const ALL_MODULES = [
 
 @Injectable()
 export class AuthService implements OnModuleInit {
-  private resetCodes = new Map<string, { code: string; expiresAt: number }>();
-
   constructor(
     @InjectModel(UserEntity.name) private userModel: Model<UserEntity>,
     private jwtService: JwtService,
@@ -142,6 +141,10 @@ export class AuthService implements OnModuleInit {
     };
   }
 
+  private hashResetToken(token: string): string {
+    return crypto.createHash('sha256').update(token.trim()).digest('hex');
+  }
+
   async forgotPassword(email: string) {
     const cleanEmail = (email || '').trim().toLowerCase();
     if (!cleanEmail || !cleanEmail.includes('@')) {
@@ -152,42 +155,87 @@ export class AuthService implements OnModuleInit {
       throw new NotFoundException('No account found with that email');
     }
 
-    const code = Math.floor(100000 + Math.random() * 900000).toString();
-    this.resetCodes.set(cleanEmail, {
-      code,
-      expiresAt: Date.now() + 15 * 60 * 1000,
-    });
+    const code = crypto.randomInt(100000, 1000000).toString();
+    const tokenHash = this.hashResetToken(code);
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
+
+    await this.userModel.updateOne(
+      { _id: user._id },
+      { $set: { resetTokenHash: tokenHash, resetTokenExpiresAt: expiresAt } },
+    );
 
     await this.emailService.sendPasswordResetEmail(user.email, code, user.name);
     return {
       ok: true,
-      message: `Password reset code sent to ${user.email}.`,
+      message: `Password reset link & code sent to ${user.email}.`,
     };
+  }
+
+  async verifyResetToken(email: string, token: string) {
+    const cleanEmail = (email || '').trim().toLowerCase();
+    const cleanToken = (token || '').trim();
+    if (!cleanEmail || !cleanToken) {
+      return { valid: false, message: 'Invalid or missing password reset link.' };
+    }
+    const tokenHash = this.hashResetToken(cleanToken);
+    const user = await this.userModel.findOne({
+      email: cleanEmail,
+      resetTokenHash: tokenHash,
+      resetTokenExpiresAt: { $gt: new Date() },
+    });
+    if (!user) {
+      return {
+        valid: false,
+        message: 'This password reset link has expired or has already been used.',
+      };
+    }
+    return { valid: true, email: user.email, name: user.name };
   }
 
   async resetPassword(email: string, code: string, newPass: string) {
     const cleanEmail = (email || '').trim().toLowerCase();
-    const record = this.resetCodes.get(cleanEmail);
-    if (!record || record.expiresAt < Date.now()) {
-      throw new BadRequestException('Reset code expired or not requested');
-    }
-    if (record.code !== (code || '').trim()) {
-      throw new BadRequestException('Invalid reset code');
+    const cleanCode = (code || '').trim();
+    if (!cleanEmail || !cleanCode) {
+      throw new BadRequestException('Reset link or code is missing.');
     }
     if (!newPass || newPass.length < 6) {
       throw new BadRequestException('New password must be at least 6 characters');
     }
 
-    const user = await this.userModel.findOne({ email: cleanEmail });
+    const tokenHash = this.hashResetToken(cleanCode);
+    const user = await this.userModel.findOne({
+      email: cleanEmail,
+      resetTokenHash: tokenHash,
+      resetTokenExpiresAt: { $gt: new Date() },
+    });
     if (!user) {
-      throw new NotFoundException('Account not found');
+      throw new BadRequestException('This reset link is invalid, expired, or has already been used.');
     }
 
-    user.passwordHash = await bcrypt.hash(newPass, 10);
-    await user.save();
-    this.resetCodes.delete(cleanEmail);
+    const isSamePassword = await bcrypt.compare(newPass, user.passwordHash);
+    if (isSamePassword) {
+      throw new BadRequestException('New password must be different from your current password.');
+    }
 
-    return { ok: true, message: 'Password updated successfully. You can now log in.' };
+    const newHash = await bcrypt.hash(newPass, 10);
+    const updated = await this.userModel.findOneAndUpdate(
+      {
+        _id: user._id,
+        resetTokenHash: tokenHash,
+        resetTokenExpiresAt: { $gt: new Date() },
+      },
+      {
+        $set: { passwordHash: newHash },
+        $unset: { resetTokenHash: '', resetTokenExpiresAt: '' },
+      },
+      { new: true },
+    );
+
+    if (!updated) {
+      throw new BadRequestException('This reset link has expired or has already been used.');
+    }
+
+    return { ok: true, message: 'Password updated successfully. You can now log in with your new password.' };
   }
 
   private formatMncId(rawEid: string, joinedAt: Date, department = 'General'): string {

@@ -36,6 +36,12 @@ export class UserEntity extends Document {
 
   @Prop({ type: [Object], default: [] })
   socialLinks: { label: string; url: string }[];
+
+  @Prop({ type: String, default: null })
+  resetTokenHash?: string | null;
+
+  @Prop({ type: Date, default: null })
+  resetTokenExpiresAt?: Date | null;
 }
 export const UserSchema = SchemaFactory.createForClass(UserEntity);
 

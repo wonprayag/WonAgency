@@ -24,7 +24,8 @@ export class EmailService {
    */
   async sendPasswordResetEmail(toEmail: string, resetToken: string, userName = 'Member') {
     try {
-      const resetUrl = `https://wonoriginals.online/reset-password?token=${encodeURIComponent(resetToken)}&email=${encodeURIComponent(toEmail)}`;
+      const baseUrl = (this.configService.get<string>('FRONTEND_URL') || 'https://app.wonoriginals.online').replace(/\/+$/, '');
+      const resetUrl = `${baseUrl}/reset-password?token=${encodeURIComponent(resetToken)}&email=${encodeURIComponent(toEmail)}`;
       const idempotencyKey = `pwd-reset-${toEmail}-${Date.now()}`;
 
       // 1. Try sending via published Resend Template
@@ -118,7 +119,7 @@ export class EmailService {
                       </div>
                       <div style="border-left: 3px solid #09090b; background-color: #f4f4f5; border-radius: 0 8px 8px 0; padding: 12px 16px;">
                         <p style="margin: 0; font-size: 13px; color: #52525b; line-height: 1.5;">
-                          <strong style="color: #09090b;">Security notice:</strong> This reset link will expire in 60 minutes. If you did not make this request, you can safely ignore this email — your account remains completely secure.
+                          <strong style="color: #09090b;">Security notice:</strong> This reset link will expire in 15 minutes and can only be used once. If you did not make this request, you can safely ignore this email — your account remains completely secure.
                         </p>
                       </div>
                     </td>

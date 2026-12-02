@@ -6,6 +6,7 @@ import {
   Put,
   Delete,
   Param,
+  Query,
 } from '@nestjs/common';
 import { AuthService } from './auth.service.js';
 
@@ -21,6 +22,14 @@ export class AuthController {
   @Post('forgot-password')
   async forgotPassword(@Body() body: { email: string }) {
     return this.authService.forgotPassword(body.email);
+  }
+
+  @Get('verify-reset-token')
+  async verifyResetToken(
+    @Query('email') email: string,
+    @Query('token') token: string,
+  ) {
+    return this.authService.verifyResetToken(email, token);
   }
 
   @Post('reset-password')

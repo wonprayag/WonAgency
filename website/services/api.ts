@@ -267,6 +267,17 @@ export const authApi = {
     return data;
   },
 
+  async verifyResetToken(email: string, token: string): Promise<{ valid: boolean; message?: string; email?: string; name?: string }> {
+    const res = await fetch(
+      `${API_BASE_URL}/auth/verify-reset-token?email=${encodeURIComponent(email)}&token=${encodeURIComponent(token)}`
+    );
+    const data = await res.json();
+    if (!res.ok) {
+      return { valid: false, message: data.message || "This reset link is invalid or expired." };
+    }
+    return data;
+  },
+
   async resetPassword(email: string, code: string, newPass: string): Promise<{ ok: boolean; message: string }> {
     const res = await fetch(`${API_BASE_URL}/auth/reset-password`, {
       method: "POST",
